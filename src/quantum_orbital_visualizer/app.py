@@ -1,20 +1,25 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 
+from .clipping import adjust_clip, reset_clipping
 from .camera import OrbitCamera
 from .config import DEFAULT_CONFIG
+from .presets import PRESETS
 from .sampling import CloudData
 from .sampling import generate_orbital_cloud
 
 
 def build_startup_cloud() -> tuple[OrbitCamera, CloudData]:
+    preset = PRESETS[1]
     camera = OrbitCamera.from_settings(DEFAULT_CONFIG.camera)
     cloud = generate_orbital_cloud(
-        orbital=DEFAULT_CONFIG.orbital,
+        orbital=preset.orbital,
         settings=DEFAULT_CONFIG.sampling,
         point_count=DEFAULT_CONFIG.sampling.full_points,
         accept_power=DEFAULT_CONFIG.sampling.full_accept_power,
+        extent_scale=preset.extent_scale,
     )
     return camera, cloud
 
@@ -23,7 +28,7 @@ def run_window() -> None:
     import moderngl
     import pyglet
     from pyglet import gl
-    from pyglet.window import mouse
+    from pyglet.window import key, mouse
 
     from .rendering import PointCloudRenderer
 
@@ -53,18 +58,104 @@ def run_window() -> None:
             self.ctx.blend_func = moderngl.ONE, moderngl.ONE
             self.renderer = PointCloudRenderer(self.ctx)
             self.camera = startup_camera
-            self.visuals = DEFAULT_CONFIG.visuals
+            self.orbital = PRESETS[1].orbital
+            self.visuals = replace(
+                DEFAULT_CONFIG.visuals,
+                density_power=PRESETS[1].density_power,
+                point_size=PRESETS[1].point_size,
+            )
             self.clipping = DEFAULT_CONFIG.clipping
+            self.extent_scale = PRESETS[1].extent_scale
+            self.selected_clip_axis = "x"
+            self.preset_index: int | None = 1
+            self.hud_visible = True
             self.renderer.upload_cloud(startup_cloud)
+            self.hud_label = pyglet.text.Label(
+                "",
+                x=18,
+                y=self.height - 18,
+                width=460,
+                multiline=True,
+                font_name="Courier New",
+                font_size=11,
+                anchor_x="left",
+                anchor_y="top",
+                color=(255, 212, 185, 235),
+            )
+            self._update_hud()
             pyglet.clock.schedule_interval(self._tick, 1.0 / 144.0)
 
         def _tick(self, _dt: float) -> None:
             self.invalid = True
 
+        def _update_hud(self) -> None:
+            selected_clip = getattr(self.clipping, self.selected_clip_axis)
+            preset_label = (
+                PRESETS[self.preset_index].label
+                if self.preset_index is not None
+                else "Custom"
+            )
+            self.hud_label.text = "\n".join(
+                (
+                    "Mouse: LMB orbit | RMB/MMB pan | Wheel zoom",
+                    f"Preset [ / ]: {preset_label}",
+                    f"Orbital I/O n={self.orbital.n} | K/L l={self.orbital.l} | N/M m={self.orbital.m}",
+                    f"Exposure 1/2 {self.visuals.exposure:.2f} | Density 3/4 {self.visuals.density_power:.2f}",
+                    f"Point size 5/6 {self.visuals.point_size:.2f} | Glow 7/8 {self.visuals.glow_intensity:.2f}",
+                    (
+                        f"Clip {self.selected_clip_axis.upper()} via X/Y/Z | "
+                        f"min ,/. {selected_clip.minimum:.2f} | "
+                        f"max ;/' {selected_clip.maximum:.2f}"
+                    ),
+                    "Space reset clip | R reset camera | H hide HUD",
+                )
+            )
+
+        def _reset_camera(self) -> None:
+            self.camera = OrbitCamera.from_settings(DEFAULT_CONFIG.camera)
+
+        def _regenerate_cloud(self) -> None:
+            cloud = generate_orbital_cloud(
+                orbital=self.orbital,
+                settings=DEFAULT_CONFIG.sampling,
+                point_count=DEFAULT_CONFIG.sampling.full_points,
+                accept_power=DEFAULT_CONFIG.sampling.full_accept_power,
+                extent_scale=self.extent_scale,
+            )
+            self.renderer.upload_cloud(cloud)
+            self._update_hud()
+
+        def _apply_preset(self, step: int) -> None:
+            current_index = self.preset_index if self.preset_index is not None else 0
+            self.preset_index = (current_index + step) % len(PRESETS)
+            preset = PRESETS[self.preset_index]
+            self.orbital = preset.orbital
+            self.extent_scale = preset.extent_scale
+            self.visuals = replace(
+                self.visuals,
+                density_power=preset.density_power,
+                point_size=preset.point_size,
+            )
+            self._reset_camera()
+            self._regenerate_cloud()
+
+        def _adjust_orbital(self, n_delta: int = 0, l_delta: int = 0, m_delta: int = 0) -> None:
+            self.orbital = replace(
+                self.orbital,
+                n=self.orbital.n + n_delta,
+                l=self.orbital.l + l_delta,
+                m=self.orbital.m + m_delta,
+            ).normalized()
+            self.preset_index = None
+            self._regenerate_cloud()
+
         def on_resize(self, width: int, height: int) -> None:
             if not hasattr(self, "ctx"):
                 return
             self.ctx.viewport = (0, 0, width, height)
+            if hasattr(self, "hud_label"):
+                self.hud_label.y = height - 18
+                self.hud_label.width = max(240, min(520, width - 32))
 
         def on_draw(self) -> None:
             self.clear()
@@ -73,6 +164,8 @@ def run_window() -> None:
             projection = self.camera.projection_matrix(aspect_ratio)
             view = self.camera.view_matrix()
             self.renderer.render(projection, view, self.visuals, self.clipping)
+            if self.hud_visible:
+                self.hud_label.draw()
 
         def on_mouse_drag(
             self,
@@ -90,6 +183,88 @@ def run_window() -> None:
 
         def on_mouse_scroll(self, _x: int, _y: int, _scroll_x: float, scroll_y: float) -> None:
             self.camera.zoom(scroll_y)
+
+        def on_key_press(self, symbol: int, _modifiers: int) -> None:
+            if symbol == key.BRACKETLEFT:
+                self._apply_preset(-1)
+                return
+            if symbol == key.BRACKETRIGHT:
+                self._apply_preset(1)
+                return
+            if symbol == key.I:
+                self._adjust_orbital(n_delta=-1)
+                return
+            if symbol == key.O:
+                self._adjust_orbital(n_delta=1)
+                return
+            if symbol == key.K:
+                self._adjust_orbital(l_delta=-1)
+                return
+            if symbol == key.L:
+                self._adjust_orbital(l_delta=1)
+                return
+            if symbol == key.N:
+                self._adjust_orbital(m_delta=-1)
+                return
+            if symbol == key.M:
+                self._adjust_orbital(m_delta=1)
+                return
+            if symbol == key._1:
+                self.visuals = replace(self.visuals, exposure=max(0.2, self.visuals.exposure - 0.08))
+            elif symbol == key._2:
+                self.visuals = replace(self.visuals, exposure=min(3.0, self.visuals.exposure + 0.08))
+            elif symbol == key._3:
+                self.visuals = replace(
+                    self.visuals,
+                    density_power=max(0.12, self.visuals.density_power - 0.03),
+                )
+            elif symbol == key._4:
+                self.visuals = replace(
+                    self.visuals,
+                    density_power=min(0.95, self.visuals.density_power + 0.03),
+                )
+            elif symbol == key._5:
+                self.visuals = replace(
+                    self.visuals,
+                    point_size=max(1.5, self.visuals.point_size - 0.3),
+                )
+            elif symbol == key._6:
+                self.visuals = replace(
+                    self.visuals,
+                    point_size=min(10.0, self.visuals.point_size + 0.3),
+                )
+            elif symbol == key._7:
+                self.visuals = replace(
+                    self.visuals,
+                    glow_intensity=max(0.25, self.visuals.glow_intensity - 0.08),
+                )
+            elif symbol == key._8:
+                self.visuals = replace(
+                    self.visuals,
+                    glow_intensity=min(3.5, self.visuals.glow_intensity + 0.08),
+                )
+            elif symbol == key.X:
+                self.selected_clip_axis = "x"
+            elif symbol == key.Y:
+                self.selected_clip_axis = "y"
+            elif symbol == key.Z:
+                self.selected_clip_axis = "z"
+            elif symbol == key.COMMA:
+                self.clipping = adjust_clip(self.clipping, self.selected_clip_axis, "minimum", -0.05)
+            elif symbol == key.PERIOD:
+                self.clipping = adjust_clip(self.clipping, self.selected_clip_axis, "minimum", 0.05)
+            elif symbol == key.SEMICOLON:
+                self.clipping = adjust_clip(self.clipping, self.selected_clip_axis, "maximum", -0.05)
+            elif symbol == key.APOSTROPHE:
+                self.clipping = adjust_clip(self.clipping, self.selected_clip_axis, "maximum", 0.05)
+            elif symbol == key.SPACE:
+                self.clipping = reset_clipping()
+            elif symbol == key.R:
+                self._reset_camera()
+            elif symbol == key.H:
+                self.hud_visible = not self.hud_visible
+
+            self._update_hud()
 
     OrbitalWindow()
     pyglet.app.run(interval=1.0 / 144.0)
