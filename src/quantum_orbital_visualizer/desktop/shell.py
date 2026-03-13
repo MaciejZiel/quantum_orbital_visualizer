@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import math
 import sys
+import time
+from dataclasses import replace
 
-import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPen, QPolygonF, QRadialGradient, QWheelEvent
+import moderngl
+from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QMouseEvent, QSurfaceFormat, QWheelEvent
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -25,9 +28,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..config import DEFAULT_CONFIG
+from ..camera import OrbitCamera
+from ..config import DEFAULT_CONFIG, VisualSettings
 from ..presets import DEFAULT_PRESET_INDEX, OrbitalPreset, PRESETS
-from ..sampling import generate_orbital_cloud
+from ..rendering import CloudPostprocess, PointCloudRenderer
+from ..sampling import CloudData, generate_orbital_cloud
 from .theme import apply_app_theme
 
 
@@ -51,30 +56,30 @@ def _make_readout(value: str) -> QLabel:
     return label
 
 
-class OrbitalPreviewWidget(QWidget):
+class OrbitalPreviewWidget(QOpenGLWidget):
     def __init__(self, preset: OrbitalPreset, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._preset = preset
-        self._phase = 0.0
-        self._yaw = 0.0
-        self._pitch = 0.0
-        self._target_yaw = 0.0
-        self._target_pitch = 0.0
-        self._zoom = 1.0
-        self._target_zoom = 1.0
+        self._visuals = self._visuals_for_preset(preset)
         self._auto_motion_enabled = True
         self._last_drag_position: QPointF | None = None
-        self._base_positions = np.zeros((0, 3), dtype=np.float32)
-        self._density = np.zeros((0,), dtype=np.float32)
-        self._intensity = np.zeros((0,), dtype=np.float32)
-        self._phase_offsets = np.zeros((0,), dtype=np.float32)
-        self._drift_dirs = np.zeros((0, 3), dtype=np.float32)
-        self._swirl_dirs = np.zeros((0, 3), dtype=np.float32)
-        self._bucket_ids = np.zeros((0,), dtype=np.int8)
+        self._ctx: moderngl.Context | None = None
+        self._renderer: PointCloudRenderer | None = None
+        self._postprocess: CloudPostprocess | None = None
+        self._pending_cloud = self._build_cloud(preset)
+        self._gl_failed = False
+        self._start_time = time.perf_counter()
+        self._camera = OrbitCamera.from_settings(DEFAULT_CONFIG.camera)
+        self._target_yaw = self._camera.yaw
+        self._target_pitch = self._camera.pitch
+        self._target_distance = self._camera.distance
+        self._rest_pitch = self._camera.pitch
+        self._idle_phase = 0.0
         self.setObjectName("ViewportFrame")
         self.setMinimumSize(780, 720)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self._rebuild_particle_preview()
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setUpdateBehavior(QOpenGLWidget.NoPartialUpdate)
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._advance_animation)
@@ -82,227 +87,90 @@ class OrbitalPreviewWidget(QWidget):
 
     def set_preset(self, preset: OrbitalPreset) -> None:
         self._preset = preset
-        self._rebuild_particle_preview()
+        self._visuals = self._visuals_for_preset(preset)
+        self._pending_cloud = self._build_cloud(preset)
+        if self._renderer is not None:
+            self.makeCurrent()
+            try:
+                self._renderer.upload_cloud(self._pending_cloud)
+            finally:
+                self.doneCurrent()
         self.update()
 
     def set_auto_motion_enabled(self, enabled: bool) -> None:
         self._auto_motion_enabled = enabled
 
     def _advance_animation(self) -> None:
-        self._phase = (self._phase + 0.017) % (math.tau * 100.0)
+        self._idle_phase = (self._idle_phase + 0.016) % (math.tau * 100.0)
         if self._auto_motion_enabled and self._last_drag_position is None:
-            self._target_yaw += 0.0032
-            self._target_pitch = math.sin(self._phase * 0.23) * 0.12
+            self._target_yaw += 0.0026
+            self._target_pitch = self._rest_pitch + math.sin(self._idle_phase * 0.21) * 0.07
 
-        self._yaw += (self._target_yaw - self._yaw) * 0.09
-        self._pitch += (self._target_pitch - self._pitch) * 0.09
-        self._zoom += (self._target_zoom - self._zoom) * 0.1
+        self._camera.yaw += (self._target_yaw - self._camera.yaw) * 0.1
+        self._camera.pitch += (self._target_pitch - self._camera.pitch) * 0.1
+        self._camera.distance += (self._target_distance - self._camera.distance) * 0.12
         self.update()
 
-    def paintEvent(self, _event) -> None:  # noqa: N802
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.fillRect(self.rect(), QColor(5, 6, 10))
-
-        rect = self.rect().adjusted(24, 24, -24, -24)
-        center = QPointF(rect.center())
-        radius = min(rect.width(), rect.height()) * 0.36 * self._zoom
-        self._draw_background(painter, rect, center, radius)
-        self._draw_particle_cloud(painter, rect, center, radius)
-        self._draw_viewport_badges(painter, rect)
-
-    def _rebuild_particle_preview(self) -> None:
+    def _build_cloud(self, preset: OrbitalPreset) -> CloudData:
         sampling = DEFAULT_CONFIG.sampling
-        point_count = max(6_500, min(16_000, self._preset.recommended_sample_count // 18))
-        cloud = generate_orbital_cloud(
-            orbital=self._preset.orbital,
+        point_count = min(sampling.preview_points, max(36_000, preset.recommended_sample_count // 3))
+        return generate_orbital_cloud(
+            orbital=preset.orbital,
             settings=sampling,
             point_count=point_count,
             accept_power=sampling.preview_accept_power,
-            extent_scale=self._preset.extent_scale,
+            extent_scale=preset.extent_scale,
         )
-        if cloud.point_count == 0:
-            self._base_positions = np.zeros((0, 3), dtype=np.float32)
-            self._density = np.zeros((0,), dtype=np.float32)
-            self._intensity = np.zeros((0,), dtype=np.float32)
-            self._phase_offsets = np.zeros((0,), dtype=np.float32)
-            self._drift_dirs = np.zeros((0, 3), dtype=np.float32)
-            self._swirl_dirs = np.zeros((0, 3), dtype=np.float32)
-            self._bucket_ids = np.zeros((0,), dtype=np.int8)
+
+    def _visuals_for_preset(self, preset: OrbitalPreset) -> VisualSettings:
+        return replace(
+            DEFAULT_CONFIG.visuals,
+            point_size=preset.point_size,
+            glow_intensity=preset.glow_intensity
+            if preset.glow_intensity is not None
+            else DEFAULT_CONFIG.visuals.glow_intensity,
+            density_power=preset.density_power,
+            color_bias=preset.color_bias
+            if preset.color_bias is not None
+            else DEFAULT_CONFIG.visuals.color_bias,
+            exposure=preset.exposure if preset.exposure is not None else DEFAULT_CONFIG.visuals.exposure,
+        )
+
+    def initializeGL(self) -> None:  # noqa: N802
+        try:
+            self._ctx = moderngl.create_context()
+            self._ctx.gc_mode = "auto"
+            self._renderer = PointCloudRenderer(self._ctx)
+            self._postprocess = CloudPostprocess(self._ctx, self._framebuffer_size())
+            self._renderer.upload_cloud(self._pending_cloud)
+        except Exception:
+            self._gl_failed = True
+            self._ctx = None
+            self._renderer = None
+            self._postprocess = None
+
+    def resizeGL(self, width: int, height: int) -> None:  # noqa: N802
+        if self._postprocess is not None:
+            self._postprocess.resize(max(1, int(width * self.devicePixelRatioF())), max(1, int(height * self.devicePixelRatioF())))
+
+    def paintGL(self) -> None:  # noqa: N802
+        if self._gl_failed or self._renderer is None or self._postprocess is None:
             return
 
-        radial_extent = float(np.quantile(np.linalg.norm(cloud.positions, axis=1), 0.995) + 1e-6)
-        positions = (cloud.positions / radial_extent).astype(np.float32, copy=False)
-        density = np.clip(cloud.density, 0.0, 1.0).astype(np.float32, copy=False)
-        intensity = np.clip(cloud.intensity, 0.0, 1.0).astype(np.float32, copy=False)
-
-        anchor = positions @ np.array([11.37, 7.91, 5.63], dtype=np.float32)
-        phase_offsets = np.mod(anchor * 3.17 + density * 6.4, math.tau).astype(np.float32, copy=False)
-
-        drift_dirs = np.stack(
-            (
-                np.sin(anchor * 0.71 + positions[:, 1] * 5.2),
-                np.cos(anchor * 1.09 - positions[:, 2] * 4.7),
-                np.sin(anchor * 0.43 + positions[:, 0] * 6.1),
-            ),
-            axis=1,
-        ).astype(np.float32, copy=False)
-        drift_dirs /= np.maximum(np.linalg.norm(drift_dirs, axis=1, keepdims=True), 1e-6)
-
-        swirl_dirs = np.cross(positions, drift_dirs)
-        swirl_dirs /= np.maximum(np.linalg.norm(swirl_dirs, axis=1, keepdims=True), 1e-6)
-
-        intensity_response = np.clip(np.power(intensity, 0.72), 0.0, 1.0)
-        bucket_ids = np.clip(np.floor(intensity_response * 6.0), 0, 5).astype(np.int8, copy=False)
-
-        self._base_positions = positions
-        self._density = density
-        self._intensity = intensity
-        self._phase_offsets = phase_offsets
-        self._drift_dirs = drift_dirs
-        self._swirl_dirs = swirl_dirs.astype(np.float32, copy=False)
-        self._bucket_ids = bucket_ids
-
-    def _draw_background(self, painter: QPainter, rect: QRectF, center: QPointF, radius: float) -> None:
-        vignette = QRadialGradient(center, max(rect.width(), rect.height()) * 0.58)
-        vignette.setColorAt(0.0, QColor(14, 12, 21, 255))
-        vignette.setColorAt(0.45, QColor(9, 8, 15, 245))
-        vignette.setColorAt(1.0, QColor(2, 3, 6, 255))
-        painter.fillRect(rect, QBrush(vignette))
-
-        drift_center = QPointF(
-            center.x() + math.sin(self._phase * 0.18 + self._yaw) * radius * 0.08 + self._yaw * radius * 0.18,
-            center.y() - math.cos(self._phase * 0.22) * radius * 0.05 + self._pitch * radius * 0.42,
+        self._postprocess.begin_scene()
+        aspect_ratio = max(1.0, self.width() / max(1.0, self.height()))
+        self._renderer.render(
+            projection_matrix=self._camera.projection_matrix(aspect_ratio),
+            view_matrix=self._camera.view_matrix(),
+            visuals=self._visuals,
+            clipping=DEFAULT_CONFIG.clipping,
+            time_seconds=time.perf_counter() - self._start_time,
         )
-        outer = QRadialGradient(drift_center, radius * 1.6)
-        outer.setColorAt(0.0, QColor(116, 23, 255, 38))
-        outer.setColorAt(0.32, QColor(192, 41, 170, 28))
-        outer.setColorAt(0.7, QColor(255, 102, 40, 12))
-        outer.setColorAt(1.0, QColor(0, 0, 0, 0))
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QBrush(outer))
-        painter.drawEllipse(drift_center, radius * 1.6, radius * 1.45)
+        self._postprocess.composite_to_screen()
 
-    def _draw_particle_cloud(self, painter: QPainter, rect: QRectF, center: QPointF, radius: float) -> None:
-        if self._base_positions.shape[0] == 0:
-            return
-
-        drift_phase = self._phase * 0.92 + self._phase_offsets
-        shimmer_phase = self._phase * 0.53 + self._phase_offsets * 1.73
-        outer_weight = 1.0 - self._intensity
-        drift_amount = 0.012 + outer_weight * 0.022
-        shimmer_amount = 0.006 + outer_weight * 0.013
-
-        animated_positions = (
-            self._base_positions
-            + self._drift_dirs * (np.sin(drift_phase)[:, None] * drift_amount[:, None])
-            + self._swirl_dirs * (np.cos(shimmer_phase)[:, None] * shimmer_amount[:, None])
-        )
-
-        cos_yaw = math.cos(self._yaw)
-        sin_yaw = math.sin(self._yaw)
-        cos_pitch = math.cos(self._pitch)
-        sin_pitch = math.sin(self._pitch)
-
-        x1 = animated_positions[:, 0] * cos_yaw + animated_positions[:, 2] * sin_yaw
-        z1 = -animated_positions[:, 0] * sin_yaw + animated_positions[:, 2] * cos_yaw
-        y2 = animated_positions[:, 1] * cos_pitch - z1 * sin_pitch
-        z2 = animated_positions[:, 1] * sin_pitch + z1 * cos_pitch
-
-        camera_distance = 3.35
-        depth = z2 + camera_distance
-        visible_mask = depth > 0.55
-        if not np.any(visible_mask):
-            return
-
-        projection = radius * 0.96 / np.maximum(depth, 0.55)
-        screen_x = center.x() + x1 * projection
-        screen_y = center.y() - y2 * projection
-
-        visible_mask &= (
-            (screen_x >= rect.left() - radius * 0.12)
-            & (screen_x <= rect.right() + radius * 0.12)
-            & (screen_y >= rect.top() - radius * 0.12)
-            & (screen_y <= rect.bottom() + radius * 0.12)
-        )
-        if not np.any(visible_mask):
-            return
-
-        painter.save()
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setCompositionMode(QPainter.CompositionMode_Plus)
-
-        halo_specs = (
-            (QColor(90, 34, 255, 14), 4.6),
-            (QColor(154, 44, 255, 16), 4.3),
-            (QColor(226, 46, 182, 18), 4.0),
-            (QColor(255, 92, 82, 18), 3.7),
-            (QColor(255, 162, 68, 20), 3.2),
-            (QColor(255, 225, 148, 24), 2.8),
-        )
-        core_specs = (
-            QColor(150, 80, 255, 30),
-            QColor(214, 76, 246, 36),
-            QColor(255, 86, 170, 42),
-            QColor(255, 112, 72, 48),
-            QColor(255, 206, 102, 62),
-            QColor(255, 246, 232, 84),
-        )
-        sparkle_specs = (
-            None,
-            None,
-            None,
-            None,
-            None,
-            QColor(255, 252, 245, 92),
-        )
-
-        visible_buckets = self._bucket_ids[visible_mask]
-        visible_x = screen_x[visible_mask]
-        visible_y = screen_y[visible_mask]
-
-        for bucket_index, (color, width) in enumerate(halo_specs):
-            bucket_mask = visible_buckets == bucket_index
-            if not np.any(bucket_mask):
-                continue
-            points = QPolygonF(
-                [QPointF(float(x), float(y)) for x, y in zip(visible_x[bucket_mask], visible_y[bucket_mask])]
-            )
-            painter.setPen(QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            painter.drawPoints(points)
-
-        for bucket_index, color in enumerate(core_specs):
-            bucket_mask = visible_buckets == bucket_index
-            if not np.any(bucket_mask):
-                continue
-            width = 0.95 + bucket_index * 0.12
-            points = QPolygonF(
-                [QPointF(float(x), float(y)) for x, y in zip(visible_x[bucket_mask], visible_y[bucket_mask])]
-            )
-            painter.setPen(QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            painter.drawPoints(points)
-
-        hot_mask = visible_mask & (self._intensity > 0.9)
-        if np.any(hot_mask):
-            sparkle_points = QPolygonF(
-                [QPointF(float(x), float(y)) for x, y in zip(screen_x[hot_mask], screen_y[hot_mask])]
-            )
-            painter.setPen(QPen(sparkle_specs[-1], 0.9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            painter.drawPoints(sparkle_points)
-
-        painter.restore()
-
-    def _draw_viewport_badges(self, painter: QPainter, rect: QRectF) -> None:
-        badge_rect = QRectF(rect.left() + 18, rect.bottom() - 54, 380, 36)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(16, 19, 29, 195))
-        painter.drawRoundedRect(badge_rect, 14, 14)
-        painter.setPen(QColor(255, 243, 222))
-        painter.drawText(
-            badge_rect.adjusted(14, 0, -14, 0),
-            Qt.AlignVCenter | Qt.AlignLeft,
-            f"Particle preview · drag to orbit · wheel to zoom · {self._preset.display_name}",
-        )
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+        self._timer.stop()
+        super().closeEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() == Qt.LeftButton:
@@ -317,8 +185,11 @@ class OrbitalPreviewWidget(QWidget):
             return
         delta = event.position() - self._last_drag_position
         self._last_drag_position = event.position()
-        self._target_yaw += delta.x() * 0.006
-        self._target_pitch = max(-0.45, min(0.45, self._target_pitch + delta.y() * 0.0038))
+        self._target_yaw += delta.x() * DEFAULT_CONFIG.camera.orbit_sensitivity
+        self._target_pitch = max(
+            math.radians(-72.0),
+            min(math.radians(72.0), self._target_pitch + delta.y() * DEFAULT_CONFIG.camera.orbit_sensitivity),
+        )
         event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
@@ -330,8 +201,18 @@ class OrbitalPreviewWidget(QWidget):
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         delta = event.angleDelta().y() / 120.0
-        self._target_zoom = max(0.78, min(1.36, self._target_zoom + delta * 0.05))
+        zoom_factor = math.exp(-delta * DEFAULT_CONFIG.camera.zoom_sensitivity * 0.1)
+        self._target_distance = max(
+            DEFAULT_CONFIG.camera.min_distance,
+            min(DEFAULT_CONFIG.camera.max_distance, self._target_distance * zoom_factor),
+        )
         event.accept()
+
+    def _framebuffer_size(self) -> tuple[int, int]:
+        return (
+            max(1, int(self.width() * self.devicePixelRatioF())),
+            max(1, int(self.height() * self.devicePixelRatioF())),
+        )
 
 
 class ProductDemoWindow(QMainWindow):
@@ -382,7 +263,7 @@ class ProductDemoWindow(QMainWindow):
         hero, hero_layout = _section_card("Orbital Demo")
         title = QLabel("Quantum Orbital")
         title.setObjectName("HeroTitle")
-        subtitle = QLabel("Rebuild shell for a polished desktop experience with a dedicated control panel and animated viewport.")
+        subtitle = QLabel("GPU particle viewport with a dedicated control panel and cinematic idle motion.")
         subtitle.setObjectName("HeroSubtitle")
         subtitle.setWordWrap(True)
         hero_layout.addWidget(title)
@@ -454,7 +335,7 @@ class ProductDemoWindow(QMainWindow):
         self.camera_speed.setValue(0.85)
         self.camera_speed.setReadOnly(True)
         self.camera_speed.setButtonSymbols(QDoubleSpinBox.NoButtons)
-        self.camera_hint = QLabel("Next rebuild step: damped orbit camera and cinematic idle motion in the new viewport.")
+        self.camera_hint = QLabel("Viewport rendering is now GPU batched; interaction stays on the Qt main thread and only updates camera state.")
         self.camera_hint.setObjectName("MutedText")
         self.camera_hint.setWordWrap(True)
         camera_layout.addWidget(QLabel("Orbit feel"))
@@ -507,7 +388,21 @@ class ProductDemoWindow(QMainWindow):
         self.viewport.set_auto_motion_enabled(enabled)
 
 
+def _configure_gl_surface() -> None:
+    format = QSurfaceFormat()
+    format.setRenderableType(QSurfaceFormat.OpenGL)
+    format.setVersion(3, 3)
+    format.setProfile(QSurfaceFormat.CoreProfile)
+    format.setDepthBufferSize(24)
+    format.setStencilBufferSize(8)
+    format.setSwapBehavior(QSurfaceFormat.DoubleBuffer)
+    format.setSamples(0)
+    QSurfaceFormat.setDefaultFormat(format)
+
+
 def run_desktop_shell(auto_quit_ms: int | None = None) -> int:
+    if QApplication.instance() is None:
+        _configure_gl_surface()
     app = QApplication.instance() or QApplication(sys.argv)
     apply_app_theme(app)
 
