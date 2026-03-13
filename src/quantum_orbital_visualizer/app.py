@@ -115,16 +115,21 @@ def run_window() -> None:
 
         def _update_hud(self) -> None:
             selected_clip = getattr(self.clipping, self.selected_clip_axis)
-            preset_label = (
-                PRESETS[self.preset_index].label
-                if self.preset_index is not None
-                else "Custom"
-            )
+            if self.preset_index is not None:
+                preset = PRESETS[self.preset_index]
+                loaded_preset = f"{preset.display_name} [{preset.preset_id}]"
+                preset_description = preset.description
+            else:
+                loaded_preset = "Custom hydrogenic orbital"
+                preset_description = (
+                    "Manual tweak of the current hydrogenic basis orbital; values no longer match a curated preset."
+                )
             self.hud_label.text = "\n".join(
                 (
                     "Mouse: LMB orbit | RMB/MMB pan | Wheel zoom",
                     f"Cloud: {self.cloud_status}",
-                    f"Preset [ / ]: {preset_label}",
+                    f"Loaded preset [ / ]: {loaded_preset}",
+                    f"Info: {preset_description}",
                     f"Orbital I/O n={self.orbital.n} | K/L l={self.orbital.l} | N/M m={self.orbital.m}",
                     f"Exposure 1/2 {self.visuals.exposure:.2f} | Density 3/4 {self.visuals.density_power:.2f}",
                     (
