@@ -23,6 +23,7 @@ def run_window() -> None:
     import moderngl
     import pyglet
     from pyglet import gl
+    from pyglet.window import mouse
 
     from .rendering import PointCloudRenderer
 
@@ -72,6 +73,23 @@ def run_window() -> None:
             projection = self.camera.projection_matrix(aspect_ratio)
             view = self.camera.view_matrix()
             self.renderer.render(projection, view, self.visuals, self.clipping)
+
+        def on_mouse_drag(
+            self,
+            _x: int,
+            _y: int,
+            dx: int,
+            dy: int,
+            buttons: int,
+            _modifiers: int,
+        ) -> None:
+            if buttons & mouse.LEFT:
+                self.camera.orbit(dx, dy)
+            if buttons & mouse.RIGHT or buttons & mouse.MIDDLE:
+                self.camera.pan(dx, dy)
+
+        def on_mouse_scroll(self, _x: int, _y: int, _scroll_x: float, scroll_y: float) -> None:
+            self.camera.zoom(scroll_y)
 
     OrbitalWindow()
     pyglet.app.run(interval=1.0 / 144.0)

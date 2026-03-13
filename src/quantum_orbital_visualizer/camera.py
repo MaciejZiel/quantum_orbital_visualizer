@@ -20,6 +20,9 @@ class OrbitCamera:
     distance: float
     min_distance: float
     max_distance: float
+    orbit_sensitivity: float
+    pan_sensitivity: float
+    zoom_sensitivity: float
     yaw: float = radians(35.0)
     pitch: float = radians(25.0)
     target: np.ndarray = field(default_factory=lambda: np.zeros(3, dtype=np.float32))
@@ -33,6 +36,9 @@ class OrbitCamera:
             distance=settings.distance,
             min_distance=settings.min_distance,
             max_distance=settings.max_distance,
+            orbit_sensitivity=settings.orbit_sensitivity,
+            pan_sensitivity=settings.pan_sensitivity,
+            zoom_sensitivity=settings.zoom_sensitivity,
         )
 
     @property
@@ -78,3 +84,31 @@ class OrbitCamera:
         )
         projection[3, 2] = -1.0
         return projection
+
+    def orbit(self, delta_x: float, delta_y: float) -> None:
+        self.yaw += delta_x * self.orbit_sensitivity
+        self.pitch = float(
+            np.clip(
+                self.pitch + delta_y * self.orbit_sensitivity,
+                radians(-89.0),
+                radians(89.0),
+            )
+        )
+
+    def pan(self, delta_x: float, delta_y: float) -> None:
+        eye = self.position.astype(np.float32, copy=False)
+        forward = _normalize(self.target - eye)
+        right = _normalize(np.cross(forward, np.array([0.0, 1.0, 0.0], dtype=np.float32)))
+        up = _normalize(np.cross(right, forward))
+        offset = (-right * delta_x + up * delta_y) * self.distance * self.pan_sensitivity
+        self.target = (self.target + offset).astype(np.float32, copy=False)
+
+    def zoom(self, scroll_delta: float) -> None:
+        zoom_factor = float(np.exp(-scroll_delta * self.zoom_sensitivity * 0.1))
+        self.distance = float(
+            np.clip(
+                self.distance * zoom_factor,
+                self.min_distance,
+                self.max_distance,
+            )
+        )
