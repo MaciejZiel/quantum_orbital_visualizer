@@ -3,7 +3,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QWidget
 
 from .control_panel import OrbitalControlPanel
-from .renderer_widget import OrbitalRendererWidget
+from .viewport_widget import OrbitalViewport
 
 
 class MainWindow(QMainWindow):
@@ -19,7 +19,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
 
         self.control_panel = OrbitalControlPanel()
-        self.viewport = OrbitalRendererWidget()
+        self.viewport = OrbitalViewport()
 
         layout.addWidget(self.control_panel)
         layout.addWidget(self.viewport, 1)
@@ -159,7 +159,9 @@ QSlider::handle:horizontal {
     background: #f9f2ff;
     border: 2px solid #c576ff;
 }
-QOpenGLWidget#viewport {
+QWidget#viewport,
+QOpenGLWidget#viewportGL,
+QWidget#viewportSoftware {
     background: transparent;
 }
 """

@@ -81,10 +81,12 @@ def _model_matrix(yaw: float, pitch: float, pan_x: float, pan_y: float) -> np.nd
 
 class OrbitalRendererWidget(QOpenGLWidget):
     zoom_changed = Signal(float)
+    rendering_ready = Signal()
+    rendering_failed = Signal(str)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setObjectName("viewport")
+        self.setObjectName("viewportGL")
         self.setMinimumSize(840, 680)
         self.setMouseTracking(True)
 
@@ -92,6 +94,8 @@ class OrbitalRendererWidget(QOpenGLWidget):
         self._program: moderngl.Program | None = None
         self._vbo: moderngl.Buffer | None = None
         self._vao: moderngl.VertexArray | None = None
+        self._is_ready = False
+        self._failure_reason = ""
 
         self._projection = _perspective_matrix(self.width(), self.height())
         self._view = _translation_matrix(0.0, 0.0, -4.2)
@@ -119,63 +123,70 @@ class OrbitalRendererWidget(QOpenGLWidget):
         self._rebuild_matrices()
 
     def initializeGL(self) -> None:
-        self._ctx = moderngl.create_context()
-        self._ctx.enable(moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE)
-        self._ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE
+        try:
+            self._ctx = moderngl.create_context()
+            self._ctx.enable(moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE)
+            self._ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE
 
-        self._program = self._ctx.program(
-            vertex_shader="""
-                #version 330
+            self._program = self._ctx.program(
+                vertex_shader="""
+                    #version 330
 
-                uniform mat4 u_projection;
-                uniform mat4 u_view;
-                uniform mat4 u_model;
-                uniform float u_point_scale;
+                    uniform mat4 u_projection;
+                    uniform mat4 u_view;
+                    uniform mat4 u_model;
+                    uniform float u_point_scale;
 
-                in vec3 in_position;
-                in vec3 in_color;
-                in float in_weight;
+                    in vec3 in_position;
+                    in vec3 in_color;
+                    in float in_weight;
 
-                out vec3 v_color;
-                out float v_weight;
+                    out vec3 v_color;
+                    out float v_weight;
 
-                void main() {
-                    vec4 world_position = u_model * vec4(in_position, 1.0);
-                    vec4 view_position = u_view * world_position;
-                    gl_Position = u_projection * view_position;
-                    gl_PointSize = max(1.2, in_weight * u_point_scale / max(0.6, -view_position.z));
-                    v_color = in_color;
-                    v_weight = in_weight;
-                }
-            """,
-            fragment_shader="""
-                #version 330
+                    void main() {
+                        vec4 world_position = u_model * vec4(in_position, 1.0);
+                        vec4 view_position = u_view * world_position;
+                        gl_Position = u_projection * view_position;
+                        gl_PointSize = max(1.2, in_weight * u_point_scale / max(0.6, -view_position.z));
+                        v_color = in_color;
+                        v_weight = in_weight;
+                    }
+                """,
+                fragment_shader="""
+                    #version 330
 
-                uniform float u_glow_strength;
-                uniform float u_contrast;
+                    uniform float u_glow_strength;
+                    uniform float u_contrast;
 
-                in vec3 v_color;
-                in float v_weight;
+                    in vec3 v_color;
+                    in float v_weight;
 
-                out vec4 fragColor;
+                    out vec4 fragColor;
 
-                void main() {
-                    vec2 centered = gl_PointCoord - vec2(0.5);
-                    float distance_to_center = dot(centered, centered);
-                    float glow = smoothstep(0.32, 0.01, distance_to_center);
-                    float alpha = pow(glow, mix(1.4, 0.75, u_glow_strength));
-                    alpha *= min(1.0, 0.16 + v_weight * 0.08);
-                    vec3 color = v_color * (0.85 + glow * mix(0.35, 1.1, u_glow_strength));
-                    color = pow(color, vec3(mix(1.2, 0.78, u_contrast)));
-                    fragColor = vec4(color, alpha);
-                }
-            """,
-        )
+                    void main() {
+                        vec2 centered = gl_PointCoord - vec2(0.5);
+                        float distance_to_center = dot(centered, centered);
+                        float glow = smoothstep(0.32, 0.01, distance_to_center);
+                        float alpha = pow(glow, mix(1.4, 0.75, u_glow_strength));
+                        alpha *= min(1.0, 0.16 + v_weight * 0.08);
+                        vec3 color = v_color * (0.85 + glow * mix(0.35, 1.1, u_glow_strength));
+                        color = pow(color, vec3(mix(1.2, 0.78, u_contrast)));
+                        fragColor = vec4(color, alpha);
+                    }
+                """,
+            )
 
-        self._upload_cloud()
+            self._upload_cloud()
+            self._is_ready = True
+            self.rendering_ready.emit()
+        except Exception as exc:
+            self._failure_reason = str(exc)
+            self._is_ready = False
+            self.rendering_failed.emit(self._failure_reason)
 
     def paintGL(self) -> None:
-        if not self._ctx or not self._program or not self._vao:
+        if not self._is_ready or not self._ctx or not self._program or not self._vao:
             return
 
         self._ctx.viewport = (0, 0, self.width(), self.height())
@@ -303,3 +314,9 @@ class OrbitalRendererWidget(QOpenGLWidget):
                 (self._vbo, "3f 3f 1f", "in_position", "in_color", "in_weight"),
             ],
         )
+
+    def is_ready(self) -> bool:
+        return self._is_ready
+
+    def failure_reason(self) -> str:
+        return self._failure_reason
