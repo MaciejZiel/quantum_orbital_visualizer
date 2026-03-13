@@ -111,6 +111,18 @@ def run_window() -> None:
                 anchor_y="top",
                 color=(255, 212, 185, 235),
             )
+            self.preset_list_label = pyglet.text.Label(
+                "",
+                x=self.width - 18,
+                y=self.height - 18,
+                width=320,
+                multiline=True,
+                font_name="Courier New",
+                font_size=11,
+                anchor_x="right",
+                anchor_y="top",
+                color=(214, 186, 255, 220),
+            )
             self._update_hud()
             pyglet.clock.schedule_interval(self._tick, 1.0 / 144.0)
 
@@ -150,6 +162,14 @@ def run_window() -> None:
                     "Space reset clip | R reset camera | H hide HUD",
                 )
             )
+            preset_lines = ["Preset list:"]
+            for index, preset in enumerate(PRESETS):
+                marker = ">" if index == self.preset_index else " "
+                preset_lines.append(
+                    f"{marker} {index + 1}. {preset.display_name} ({preset.recommended_sample_count // 1000}k)"
+                )
+            preset_lines.append("[ / ] load preset")
+            self.preset_list_label.text = "\n".join(preset_lines)
 
         def _reset_camera(self) -> None:
             self.camera = OrbitCamera.from_settings(DEFAULT_CONFIG.camera)
@@ -251,6 +271,10 @@ def run_window() -> None:
             if hasattr(self, "hud_label"):
                 self.hud_label.y = height - 18
                 self.hud_label.width = max(240, min(520, width - 32))
+            if hasattr(self, "preset_list_label"):
+                self.preset_list_label.x = width - 18
+                self.preset_list_label.y = height - 18
+                self.preset_list_label.width = max(240, min(340, width // 3))
 
         def on_draw(self) -> None:
             self.clear()
@@ -267,6 +291,7 @@ def run_window() -> None:
             )
             if self.hud_visible:
                 self.hud_label.draw()
+                self.preset_list_label.draw()
 
         def on_mouse_drag(
             self,
