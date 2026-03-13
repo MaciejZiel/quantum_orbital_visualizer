@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import math
+import time
 
 import moderngl
 import numpy as np
-from PySide6.QtGui import QSurfaceFormat
+from PySide6.QtCore import QPointF, QTimer, Qt, Signal
+from PySide6.QtGui import QMouseEvent, QSurfaceFormat, QWheelEvent
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 
@@ -70,8 +72,7 @@ def generate_synthetic_cloud(point_count: int = 140_000, seed: int = 7) -> np.nd
     colors = np.clip(colors, 0.0, 1.0)
 
     point_weight = np.clip(1.2 + central_glow * 3.2 + shell_glow * 1.4 + lobe_glow * 0.7, 1.2, 5.5)
-    packed = np.column_stack((positions, colors, point_weight)).astype("f4")
-    return packed
+    return np.column_stack((positions, colors, point_weight)).astype("f4")
 
 
 def _perspective_matrix(width: int, height: int) -> np.ndarray:
@@ -92,53 +93,80 @@ def _perspective_matrix(width: int, height: int) -> np.ndarray:
     )
 
 
-def _view_matrix() -> np.ndarray:
-    translate = np.array(
+def _translation_matrix(x: float, y: float, z: float) -> np.ndarray:
+    return np.array(
+        [
+            [1.0, 0.0, 0.0, x],
+            [0.0, 1.0, 0.0, y],
+            [0.0, 0.0, 1.0, z],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        dtype="f4",
+    )
+
+
+def _rotation_x_matrix(angle: float) -> np.ndarray:
+    return np.array(
         [
             [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, -4.2],
+            [0.0, math.cos(angle), -math.sin(angle), 0.0],
+            [0.0, math.sin(angle), math.cos(angle), 0.0],
             [0.0, 0.0, 0.0, 1.0],
         ],
         dtype="f4",
     )
 
-    angle_x = math.radians(-18.0)
-    angle_y = math.radians(28.0)
 
-    rotate_x = np.array(
+def _rotation_y_matrix(angle: float) -> np.ndarray:
+    return np.array(
         [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, math.cos(angle_x), math.sin(angle_x), 0.0],
-            [0.0, -math.sin(angle_x), math.cos(angle_x), 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ],
-        dtype="f4",
-    )
-
-    rotate_y = np.array(
-        [
-            [math.cos(angle_y), 0.0, -math.sin(angle_y), 0.0],
+            [math.cos(angle), 0.0, math.sin(angle), 0.0],
             [0.0, 1.0, 0.0, 0.0],
-            [math.sin(angle_y), 0.0, math.cos(angle_y), 0.0],
+            [-math.sin(angle), 0.0, math.cos(angle), 0.0],
             [0.0, 0.0, 0.0, 1.0],
         ],
         dtype="f4",
     )
 
-    return rotate_x @ rotate_y @ translate
+
+def _model_matrix(yaw: float, pitch: float, pan_x: float, pan_y: float) -> np.ndarray:
+    return _translation_matrix(pan_x, pan_y, 0.0) @ _rotation_x_matrix(pitch) @ _rotation_y_matrix(yaw)
 
 
 class OrbitalRendererWidget(QOpenGLWidget):
+    zoom_changed = Signal(float)
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("viewport")
         self.setMinimumSize(840, 680)
+        self.setMouseTracking(True)
+
         self._ctx: moderngl.Context | None = None
         self._program: moderngl.Program | None = None
         self._vao: moderngl.VertexArray | None = None
+
         self._projection = _perspective_matrix(self.width(), self.height())
-        self._view = _view_matrix()
+        self._view = _translation_matrix(0.0, 0.0, -4.2)
+        self._model = np.identity(4, dtype="f4")
+
+        self._yaw = math.radians(28.0)
+        self._pitch = math.radians(-18.0)
+        self._pan_x = 0.0
+        self._pan_y = 0.0
+        self._zoom_multiplier = 1.0
+        self._distance = 4.2
+        self._auto_rotate = True
+        self._rotation_speed = math.radians(38.0)
+        self._last_frame_time = time.perf_counter()
+        self._interaction_anchor: QPointF | None = None
+        self._interaction_mode: str | None = None
+
+        self._animation_timer = QTimer(self)
+        self._animation_timer.setInterval(16)
+        self._animation_timer.timeout.connect(self._advance_animation)
+        self._animation_timer.start()
+        self._rebuild_matrices()
 
     def initializeGL(self) -> None:
         self._ctx = moderngl.create_context()
@@ -151,6 +179,7 @@ class OrbitalRendererWidget(QOpenGLWidget):
 
                 uniform mat4 u_projection;
                 uniform mat4 u_view;
+                uniform mat4 u_model;
                 uniform float u_point_scale;
 
                 in vec3 in_position;
@@ -161,7 +190,8 @@ class OrbitalRendererWidget(QOpenGLWidget):
                 out float v_weight;
 
                 void main() {
-                    vec4 view_position = u_view * vec4(in_position, 1.0);
+                    vec4 world_position = u_model * vec4(in_position, 1.0);
+                    vec4 view_position = u_view * world_position;
                     gl_Position = u_projection * view_position;
                     gl_PointSize = max(1.2, in_weight * u_point_scale / max(0.6, -view_position.z));
                     v_color = in_color;
@@ -204,8 +234,90 @@ class OrbitalRendererWidget(QOpenGLWidget):
         self._ctx.clear(0.02, 0.008, 0.04, 1.0)
         self._program["u_projection"].write(self._projection.T.tobytes())
         self._program["u_view"].write(self._view.T.tobytes())
+        self._program["u_model"].write(self._model.T.tobytes())
         self._program["u_point_scale"].value = 28.0
         self._vao.render(mode=moderngl.POINTS)
 
     def resizeGL(self, width: int, height: int) -> None:
         self._projection = _perspective_matrix(width, height)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._interaction_mode = "orbit"
+            self._interaction_anchor = event.position()
+            event.accept()
+            return
+
+        if event.button() in {Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton}:
+            self._interaction_mode = "pan"
+            self._interaction_anchor = event.position()
+            event.accept()
+            return
+
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if not self._interaction_anchor or not self._interaction_mode:
+            super().mouseMoveEvent(event)
+            return
+
+        delta = event.position() - self._interaction_anchor
+        self._interaction_anchor = event.position()
+
+        if self._interaction_mode == "orbit":
+            self._yaw += delta.x() * 0.008
+            self._pitch = float(np.clip(self._pitch + delta.y() * 0.008, -1.35, 1.35))
+        elif self._interaction_mode == "pan":
+            self._pan_x += delta.x() * 0.0025
+            self._pan_y -= delta.y() * 0.0025
+
+        self._rebuild_matrices()
+        self.update()
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        self._interaction_mode = None
+        self._interaction_anchor = None
+        event.accept()
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        step_delta = event.angleDelta().y() / 120.0
+        zoom_multiplier = float(np.clip(self._zoom_multiplier * (1.0 + step_delta * 0.08), 0.2, 2.0))
+        self.set_zoom_multiplier(zoom_multiplier)
+        event.accept()
+
+    def reset_camera(self) -> None:
+        self._yaw = math.radians(28.0)
+        self._pitch = math.radians(-18.0)
+        self._pan_x = 0.0
+        self._pan_y = 0.0
+        self.set_zoom_multiplier(1.0)
+
+    def set_auto_rotate(self, enabled: bool) -> None:
+        self._auto_rotate = enabled
+
+    def set_rotation_speed(self, slider_value: int) -> None:
+        self._rotation_speed = math.radians(slider_value * 1.25)
+
+    def set_zoom_multiplier(self, zoom_multiplier: float) -> None:
+        clamped_zoom = float(np.clip(zoom_multiplier, 0.2, 2.0))
+        self._zoom_multiplier = clamped_zoom
+        self._distance = float(4.2 / math.sqrt(clamped_zoom))
+        self._rebuild_matrices()
+        self.zoom_changed.emit(clamped_zoom)
+        self.update()
+
+    def _advance_animation(self) -> None:
+        current_time = time.perf_counter()
+        delta_time = min(current_time - self._last_frame_time, 0.05)
+        self._last_frame_time = current_time
+
+        if self._auto_rotate and self._interaction_mode is None:
+            self._yaw += self._rotation_speed * delta_time
+            self._rebuild_matrices()
+
+        self.update()
+
+    def _rebuild_matrices(self) -> None:
+        self._model = _model_matrix(self._yaw, self._pitch, self._pan_x, self._pan_y)
+        self._view = _translation_matrix(0.0, 0.0, -self._distance)

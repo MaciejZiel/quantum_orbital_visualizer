@@ -25,6 +25,29 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.viewport, 1)
         self.setCentralWidget(root)
         self.setStyleSheet(_MAIN_WINDOW_STYLESHEET)
+        self._bind_controls()
+
+    def _bind_controls(self) -> None:
+        self.control_panel.auto_rotate_checkbox.toggled.connect(self.viewport.set_auto_rotate)
+        self.control_panel.rotation_slider.valueChanged.connect(self.viewport.set_rotation_speed)
+        self.control_panel.zoom_slider.valueChanged.connect(
+            lambda value: self.viewport.set_zoom_multiplier(value / 100.0)
+        )
+        self.control_panel.reset_button.clicked.connect(self.viewport.reset_camera)
+        self.viewport.zoom_changed.connect(self._sync_zoom_slider)
+        self.viewport.set_auto_rotate(self.control_panel.auto_rotate_checkbox.isChecked())
+        self.viewport.set_rotation_speed(self.control_panel.rotation_slider.value())
+        self.viewport.set_zoom_multiplier(self.control_panel.zoom_slider.value() / 100.0)
+
+    def _sync_zoom_slider(self, zoom_multiplier: float) -> None:
+        slider_value = round(zoom_multiplier * 100.0)
+        if slider_value == self.control_panel.zoom_slider.value():
+            return
+
+        self.control_panel.zoom_slider.blockSignals(True)
+        self.control_panel.zoom_slider.setValue(slider_value)
+        self.control_panel.zoom_slider.blockSignals(False)
+        self.control_panel.zoom_value.setText(f"{zoom_multiplier:.2f}x")
 
 
 _MAIN_WINDOW_STYLESHEET = """
@@ -134,7 +157,7 @@ QSlider::handle:horizontal {
     background: #f9f2ff;
     border: 2px solid #c576ff;
 }
-QWidget#viewport {
+QOpenGLWidget#viewport {
     background: transparent;
 }
 """
