@@ -1,49 +1,9 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPaintEvent, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QMainWindow, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QWidget
 
 from .control_panel import OrbitalControlPanel
-
-
-class ViewportPlaceholder(QWidget):
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName("viewport")
-        self.setMinimumSize(840, 680)
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(28, 28, 28, 28)
-
-        self.overlay = QLabel(
-            "GPU viewport incoming\n\nNastepny krok: syntetyczna chmura punktow i animacja."
-        )
-        self.overlay.setObjectName("viewportOverlay")
-        self.overlay.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        layout.addWidget(self.overlay, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        super().paintEvent(event)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        gradient = QLinearGradient(0, 0, self.width(), self.height())
-        gradient.setColorAt(0.0, QColor("#0a0314"))
-        gradient.setColorAt(0.4, QColor("#13041f"))
-        gradient.setColorAt(1.0, QColor("#030106"))
-        painter.fillRect(self.rect(), gradient)
-
-        painter.setPen(QPen(QColor("#2d1840"), 1))
-        for step in range(80, min(self.width(), self.height()), 80):
-            radius = step
-            center_x = self.width() // 2
-            center_y = self.height() // 2
-            painter.drawEllipse(center_x - radius // 2, center_y - radius // 2, radius, radius)
-
-        painter.setBrush(QColor("#f6ecff"))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawEllipse(self.width() // 2 - 6, self.height() // 2 - 6, 12, 12)
+from .renderer_widget import OrbitalRendererWidget
 
 
 class MainWindow(QMainWindow):
@@ -59,7 +19,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
 
         self.control_panel = OrbitalControlPanel()
-        self.viewport = ViewportPlaceholder()
+        self.viewport = OrbitalRendererWidget()
 
         layout.addWidget(self.control_panel)
         layout.addWidget(self.viewport, 1)
@@ -176,14 +136,5 @@ QSlider::handle:horizontal {
 }
 QWidget#viewport {
     background: transparent;
-}
-QLabel#viewportOverlay {
-    color: #efdfff;
-    background: rgba(10, 5, 16, 0.65);
-    border: 1px solid #43245d;
-    border-radius: 18px;
-    padding: 18px 20px;
-    font-size: 14px;
-    line-height: 1.6;
 }
 """
