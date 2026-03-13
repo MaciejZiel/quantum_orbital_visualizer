@@ -4,7 +4,7 @@ import math
 import sys
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import QBrush, QColor, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPen, QRadialGradient, QWheelEvent
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -54,6 +54,14 @@ class OrbitalPreviewWidget(QWidget):
         super().__init__(parent)
         self._preset = preset
         self._phase = 0.0
+        self._yaw = 0.0
+        self._pitch = 0.0
+        self._target_yaw = 0.0
+        self._target_pitch = 0.0
+        self._zoom = 1.0
+        self._target_zoom = 1.0
+        self._auto_motion_enabled = True
+        self._last_drag_position: QPointF | None = None
         self.setObjectName("ViewportFrame")
         self.setMinimumSize(780, 720)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -66,8 +74,18 @@ class OrbitalPreviewWidget(QWidget):
         self._preset = preset
         self.update()
 
+    def set_auto_motion_enabled(self, enabled: bool) -> None:
+        self._auto_motion_enabled = enabled
+
     def _advance_animation(self) -> None:
         self._phase = (self._phase + 0.017) % (math.tau * 100.0)
+        if self._auto_motion_enabled and self._last_drag_position is None:
+            self._target_yaw += 0.0032
+            self._target_pitch = math.sin(self._phase * 0.23) * 0.12
+
+        self._yaw += (self._target_yaw - self._yaw) * 0.09
+        self._pitch += (self._target_pitch - self._pitch) * 0.09
+        self._zoom += (self._target_zoom - self._zoom) * 0.1
         self.update()
 
     def paintEvent(self, _event) -> None:  # noqa: N802
@@ -77,7 +95,7 @@ class OrbitalPreviewWidget(QWidget):
 
         rect = self.rect().adjusted(24, 24, -24, -24)
         center = QPointF(rect.center())
-        radius = min(rect.width(), rect.height()) * 0.36
+        radius = min(rect.width(), rect.height()) * 0.36 * self._zoom
         self._draw_background(painter, rect, center, radius)
         self._draw_orbital_shape(painter, center, radius)
         self._draw_viewport_badges(painter, rect)
@@ -90,8 +108,8 @@ class OrbitalPreviewWidget(QWidget):
         painter.fillRect(rect, QBrush(vignette))
 
         drift_center = QPointF(
-            center.x() + math.sin(self._phase * 0.18) * radius * 0.08,
-            center.y() - math.cos(self._phase * 0.22) * radius * 0.05,
+            center.x() + math.sin(self._phase * 0.18 + self._yaw) * radius * 0.08 + self._yaw * radius * 0.18,
+            center.y() - math.cos(self._phase * 0.22) * radius * 0.05 + self._pitch * radius * 0.42,
         )
         outer = QRadialGradient(drift_center, radius * 1.6)
         outer.setColorAt(0.0, QColor(116, 23, 255, 38))
@@ -122,8 +140,8 @@ class OrbitalPreviewWidget(QWidget):
         if orbital.l == 1:
             phase = math.sin(self._phase * 0.75) * radius * 0.025
             lobes = (
-                QPointF(center.x(), center.y() - radius * 0.56 - phase),
-                QPointF(center.x(), center.y() + radius * 0.56 + phase),
+                self._project_point(center, radius, 0.0, -0.56 - phase / radius),
+                self._project_point(center, radius, 0.0, 0.56 + phase / radius),
             )
             for lobe_center in lobes:
                 self._draw_glow(painter, lobe_center, radius * 0.56 * pulse, (0.92, 1.14))
@@ -139,8 +157,8 @@ class OrbitalPreviewWidget(QWidget):
 
         if orbital.l == 2 and orbital.m == 0:
             phase = math.sin(self._phase * 0.82) * radius * 0.03
-            top = QPointF(center.x(), center.y() - radius * 0.62 - phase)
-            bottom = QPointF(center.x(), center.y() + radius * 0.62 + phase)
+            top = self._project_point(center, radius, 0.0, -0.62 - phase / radius)
+            bottom = self._project_point(center, radius, 0.0, 0.62 + phase / radius)
             self._draw_glow(painter, top, radius * 0.48 * pulse, (0.92, 1.18))
             self._draw_glow(painter, bottom, radius * 0.48 * pulse, (0.92, 1.18))
             self._draw_ring(painter, center, radius * 0.60, radius * 0.24)
@@ -150,12 +168,24 @@ class OrbitalPreviewWidget(QWidget):
         for index in range(4):
             angle = lobe_angle + index * math.pi * 0.5
             drift = math.sin(self._phase * 0.7 + index * 0.6) * radius * 0.018
-            lobe_center = QPointF(
-                center.x() + math.cos(angle) * (radius * 0.60 + drift),
-                center.y() + math.sin(angle) * (radius * 0.60 + drift),
+            lobe_center = self._project_point(
+                center,
+                radius,
+                math.cos(angle) * (0.60 + drift / radius),
+                math.sin(angle) * (0.60 + drift / radius),
             )
             self._draw_glow(painter, lobe_center, radius * 0.36 * pulse, (1.0, 1.0))
             self._draw_glow(painter, lobe_center, radius * 0.16 * pulse, (1.0, 1.0), hot=True)
+
+    def _project_point(self, center: QPointF, radius: float, nx: float, ny: float) -> QPointF:
+        cos_yaw = math.cos(self._yaw)
+        sin_yaw = math.sin(self._yaw)
+        rotated_x = nx * cos_yaw - ny * sin_yaw
+        rotated_y = nx * sin_yaw + ny * cos_yaw
+        return QPointF(
+            center.x() + rotated_x * radius + self._yaw * radius * 0.24,
+            center.y() + rotated_y * radius * (0.92 + abs(self._pitch) * 0.18) + self._pitch * radius * 0.58,
+        )
 
     def _draw_glow(
         self,
@@ -203,7 +233,7 @@ class OrbitalPreviewWidget(QWidget):
         painter.drawPath(path)
 
     def _draw_viewport_badges(self, painter: QPainter, rect: QRectF) -> None:
-        badge_rect = QRectF(rect.left() + 18, rect.bottom() - 54, 320, 36)
+        badge_rect = QRectF(rect.left() + 18, rect.bottom() - 54, 380, 36)
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(16, 19, 29, 195))
         painter.drawRoundedRect(badge_rect, 14, 14)
@@ -211,8 +241,37 @@ class OrbitalPreviewWidget(QWidget):
         painter.drawText(
             badge_rect.adjusted(14, 0, -14, 0),
             Qt.AlignVCenter | Qt.AlignLeft,
-            f"Preview shell · {self._preset.display_name}",
+            f"Drag to orbit · wheel to zoom · {self._preset.display_name}",
         )
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton:
+            self._last_drag_position = event.position()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._last_drag_position is None:
+            super().mouseMoveEvent(event)
+            return
+        delta = event.position() - self._last_drag_position
+        self._last_drag_position = event.position()
+        self._target_yaw += delta.x() * 0.006
+        self._target_pitch = max(-0.45, min(0.45, self._target_pitch + delta.y() * 0.0038))
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton:
+            self._last_drag_position = None
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
+        delta = event.angleDelta().y() / 120.0
+        self._target_zoom = max(0.78, min(1.36, self._target_zoom + delta * 0.05))
+        event.accept()
 
 
 class ProductDemoWindow(QMainWindow):
@@ -318,6 +377,7 @@ class ProductDemoWindow(QMainWindow):
         animation_card, animation_layout = _section_card("Animation")
         self.auto_rotate_toggle = QCheckBox("Enable gentle auto-rotation")
         self.auto_rotate_toggle.setChecked(True)
+        self.auto_rotate_toggle.toggled.connect(self._on_auto_motion_toggled)
         self.drift_slider = self._make_slider(0, 100, 54)
         self.shimmer_slider = self._make_slider(0, 100, 63)
         animation_layout.addWidget(self.auto_rotate_toggle)
@@ -381,6 +441,10 @@ class ProductDemoWindow(QMainWindow):
         self.l_spin.setValue(preset.orbital.l)
         self.m_spin.setValue(preset.orbital.m)
         self.viewport.set_preset(preset)
+        self.viewport.set_auto_motion_enabled(self.auto_rotate_toggle.isChecked())
+
+    def _on_auto_motion_toggled(self, enabled: bool) -> None:
+        self.viewport.set_auto_motion_enabled(enabled)
 
 
 def run_desktop_shell(auto_quit_ms: int | None = None) -> int:
