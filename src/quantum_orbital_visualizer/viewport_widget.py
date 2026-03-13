@@ -7,12 +7,24 @@ from dataclasses import replace
 
 import numpy as np
 from PySide6.QtCore import QPointF, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QPen, QWheelEvent
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPaintEvent, QPen, QWheelEvent
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
 from .orbital_parameters import OrbitalParameters
 from .orbital_sampler import sample_orbital_cloud
 from .renderer_widget import OrbitalRendererWidget, _model_matrix
+
+_SPLAT_KERNEL: tuple[tuple[int, int, float], ...] = (
+    (0, 0, 0.72),
+    (-1, 0, 0.30),
+    (1, 0, 0.30),
+    (0, -1, 0.30),
+    (0, 1, 0.30),
+    (-1, -1, 0.16),
+    (-1, 1, 0.16),
+    (1, -1, 0.16),
+    (1, 1, 0.16),
+)
 
 
 class SoftwareOrbitalWidget(QWidget):
@@ -37,6 +49,9 @@ class SoftwareOrbitalWidget(QWidget):
         self._last_frame_time = time.perf_counter()
         self._interaction_anchor: QPointF | None = None
         self._interaction_mode: str | None = None
+        self._frame_image: QImage | None = None
+        self._frame_dirty = True
+        self._motion_decay_until = 0.0
 
         self._animation_timer = QTimer(self)
         self._animation_timer.setInterval(33)
@@ -47,95 +62,34 @@ class SoftwareOrbitalWidget(QWidget):
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor("#05010b"))
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        frame = self._frame_image
+        buffer_width, buffer_height = self._buffer_dimensions(self.width(), self.height())
+        if (
+            self._frame_dirty
+            or frame is None
+            or frame.width() != buffer_width
+            or frame.height() != buffer_height
+        ):
+            frame = self._build_frame_image(buffer_width, buffer_height)
+            self._frame_image = frame
+            self._frame_dirty = False
 
-        if self._cloud.size == 0:
-            self._draw_overlay(painter, "Software preview waiting for cloud data")
-            return
-
-        model = _model_matrix(self._yaw, self._pitch, self._pan_x, self._pan_y).astype(np.float32)
-        points = self._cloud[:, :3]
-        colors = self._cloud[:, 3:6]
-        weights = self._cloud[:, 6]
-
-        homogenous = np.concatenate(
-            (points, np.ones((points.shape[0], 1), dtype=np.float32)),
-            axis=1,
-        )
-        world = (model @ homogenous.T).T[:, :3]
-        world[:, :2] *= 1.4
-        world[:, 2] *= 1.2
-        camera_z = world[:, 2] - self._distance
-        visible = camera_z < -0.2
-        if not np.any(visible):
-            self._draw_overlay(painter, "Software preview active, but current camera clipped the cloud")
-            return
-
-        world = world[visible]
-        camera_z = camera_z[visible]
-        colors = colors[visible]
-        weights = weights[visible]
-
-        focal_length = min(self.width(), self.height()) * 0.94
-        screen_x = world[:, 0] / -camera_z * focal_length + self.width() * 0.5
-        screen_y = -world[:, 1] / -camera_z * focal_length + self.height() * 0.5
-        radius = np.clip(0.7 + weights * 4.0 / (-camera_z), 0.8, 4.5)
-
-        inside = (
-            (screen_x >= -12.0)
-            & (screen_x <= self.width() + 12.0)
-            & (screen_y >= -12.0)
-            & (screen_y <= self.height() + 12.0)
-        )
-        if not np.any(inside):
-            self._draw_overlay(painter, "Software preview active, but all particles are outside the viewport")
-            return
-
-        screen_x = screen_x[inside]
-        screen_y = screen_y[inside]
-        camera_z = camera_z[inside]
-        colors = colors[inside]
-        radius = radius[inside]
-
-        order = np.argsort(camera_z)
-        painter.setPen(Qt.PenStyle.NoPen)
-        for index in order:
-            alpha = max(42, min(210, int(70 + radius[index] * 20)))
-            color = QColor.fromRgbF(
-                float(colors[index, 0]),
-                float(colors[index, 1]),
-                float(colors[index, 2]),
-                alpha / 255.0,
-            )
-            painter.setBrush(color)
-            point_radius = float(radius[index])
-            painter.drawEllipse(
-                QPointF(float(screen_x[index]), float(screen_y[index])),
-                point_radius,
-                point_radius,
-            )
-
-        nucleus_color = QColor("#fff8ff")
-        painter.setBrush(nucleus_color)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawEllipse(
-            QPointF(self.width() * 0.5 + self._pan_x * 120.0, self.height() * 0.5 - self._pan_y * 120.0),
-            6.0,
-            6.0,
-        )
+        painter.drawImage(self.rect(), frame)
         self._draw_overlay(painter, "Software preview mode")
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self._interaction_mode = "orbit"
             self._interaction_anchor = event.position()
+            self._mark_frame_dirty()
             event.accept()
             return
 
         if event.button() in {Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton}:
             self._interaction_mode = "pan"
             self._interaction_anchor = event.position()
+            self._mark_frame_dirty()
             event.accept()
             return
 
@@ -156,12 +110,15 @@ class SoftwareOrbitalWidget(QWidget):
             self._pan_x += delta.x() * 0.0025
             self._pan_y -= delta.y() * 0.0025
 
+        self._mark_frame_dirty()
         self.update()
         event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         self._interaction_mode = None
         self._interaction_anchor = None
+        self._motion_decay_until = time.perf_counter() + 0.25
+        self._mark_frame_dirty()
         event.accept()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
@@ -175,6 +132,7 @@ class SoftwareOrbitalWidget(QWidget):
         self._pitch = math.radians(-18.0)
         self._pan_x = 0.0
         self._pan_y = 0.0
+        self._mark_frame_dirty()
         self.set_zoom_multiplier(1.0)
 
     def set_auto_rotate(self, enabled: bool) -> None:
@@ -187,6 +145,7 @@ class SoftwareOrbitalWidget(QWidget):
         clamped_zoom = float(np.clip(zoom_multiplier, 0.2, 2.0))
         self._zoom_multiplier = clamped_zoom
         self._distance = float(4.2 / math.sqrt(clamped_zoom))
+        self._mark_frame_dirty()
         self.zoom_changed.emit(clamped_zoom)
         self.update()
 
@@ -203,6 +162,7 @@ class SoftwareOrbitalWidget(QWidget):
         self._parameters = parameters
         if requires_cloud_update:
             self._update_cloud()
+        self._mark_frame_dirty()
         self.update()
 
     def _advance_animation(self) -> None:
@@ -212,12 +172,157 @@ class SoftwareOrbitalWidget(QWidget):
 
         if self._auto_rotate and self._interaction_mode is None:
             self._yaw += self._rotation_speed * delta_time
+            self._mark_frame_dirty()
             self.update()
 
     def _update_cloud(self) -> None:
-        preview_particles = min(self._parameters.particle_count, 24_000)
+        preview_particles = min(self._parameters.particle_count, 12_000)
         preview_parameters = replace(self._parameters, particle_count=preview_particles)
         self._cloud = sample_orbital_cloud(preview_parameters)
+        self._mark_frame_dirty()
+
+    def _mark_frame_dirty(self) -> None:
+        self._frame_dirty = True
+
+    def _buffer_dimensions(self, width: int, height: int) -> tuple[int, int]:
+        moving = self._interaction_mode is not None or time.perf_counter() < self._motion_decay_until
+        render_scale = 0.42 if (self._auto_rotate or moving) else 0.72
+        return max(360, int(width * render_scale)), max(240, int(height * render_scale))
+
+    def _build_frame_image(self, width: int, height: int) -> QImage:
+        image = QImage(width, height, QImage.Format.Format_RGBA8888)
+        if self._cloud.size == 0:
+            image.fill(QColor("#05010b"))
+            return image
+
+        rgb = self._rasterize_cloud(width, height)
+
+        rgba = np.empty((height, width, 4), dtype=np.uint8)
+        rgba[..., :3] = np.clip(rgb * 255.0, 0.0, 255.0).astype(np.uint8)
+        rgba[..., 3] = 255
+        return QImage(
+            rgba.data,
+            width,
+            height,
+            width * 4,
+            QImage.Format.Format_RGBA8888,
+        ).copy()
+
+    def _rasterize_cloud(self, width: int, height: int) -> np.ndarray:
+        model = _model_matrix(self._yaw, self._pitch, self._pan_x, self._pan_y).astype(np.float32)
+        points = self._cloud[:, :3]
+        colors = self._cloud[:, 3:6]
+        weights = self._cloud[:, 6]
+
+        homogenous = np.concatenate(
+            (points, np.ones((points.shape[0], 1), dtype=np.float32)),
+            axis=1,
+        )
+        world = (model @ homogenous.T).T[:, :3]
+        world[:, :2] *= 1.45
+        world[:, 2] *= 1.18
+        camera_z = world[:, 2] - self._distance
+        visible = camera_z < -0.2
+
+        background = np.empty((height, width, 3), dtype=np.float32)
+        background[:] = np.array([0.02, 0.008, 0.04], dtype=np.float32)
+        if not np.any(visible):
+            return background
+
+        world = world[visible]
+        camera_z = camera_z[visible]
+        colors = colors[visible]
+        weights = weights[visible]
+
+        focal_length = min(width, height) * 0.92
+        screen_x = world[:, 0] / -camera_z * focal_length + width * 0.5
+        screen_y = -world[:, 1] / -camera_z * focal_length + height * 0.5
+        point_energy = np.clip((weights / (-camera_z)) ** 1.08, 0.08, 2.7).astype(np.float32)
+
+        pixel_x = np.rint(screen_x).astype(np.int32)
+        pixel_y = np.rint(screen_y).astype(np.int32)
+        inside = (
+            (pixel_x >= -2)
+            & (pixel_x < width + 2)
+            & (pixel_y >= -2)
+            & (pixel_y < height + 2)
+        )
+        if not np.any(inside):
+            return background
+
+        pixel_x = pixel_x[inside]
+        pixel_y = pixel_y[inside]
+        colors = colors[inside]
+        point_energy = point_energy[inside]
+
+        flat_size = width * height
+        flat_r = np.zeros(flat_size, dtype=np.float32)
+        flat_g = np.zeros(flat_size, dtype=np.float32)
+        flat_b = np.zeros(flat_size, dtype=np.float32)
+        flat_e = np.zeros(flat_size, dtype=np.float32)
+
+        for offset_x, offset_y, weight in _SPLAT_KERNEL:
+            target_x = pixel_x + offset_x
+            target_y = pixel_y + offset_y
+            valid = (
+                (target_x >= 0)
+                & (target_x < width)
+                & (target_y >= 0)
+                & (target_y < height)
+            )
+            if not np.any(valid):
+                continue
+
+            flat_index = target_y[valid] * width + target_x[valid]
+            contribution = point_energy[valid] * weight
+            flat_r += np.bincount(
+                flat_index,
+                weights=colors[valid, 0] * contribution,
+                minlength=flat_size,
+            ).astype(np.float32)
+            flat_g += np.bincount(
+                flat_index,
+                weights=colors[valid, 1] * contribution,
+                minlength=flat_size,
+            ).astype(np.float32)
+            flat_b += np.bincount(
+                flat_index,
+                weights=colors[valid, 2] * contribution,
+                minlength=flat_size,
+            ).astype(np.float32)
+            flat_e += np.bincount(
+                flat_index,
+                weights=contribution * 0.9,
+                minlength=flat_size,
+            ).astype(np.float32)
+
+        accum = np.stack(
+            (
+                flat_r.reshape(height, width),
+                flat_g.reshape(height, width),
+                flat_b.reshape(height, width),
+            ),
+            axis=-1,
+        )
+        energy = flat_e.reshape(height, width)
+
+        nucleus_x = int(width * 0.5 + self._pan_x * 90.0)
+        nucleus_y = int(height * 0.5 - self._pan_y * 90.0)
+        for offset_x, offset_y, weight in _SPLAT_KERNEL[:9]:
+            target_x = nucleus_x + offset_x
+            target_y = nucleus_y + offset_y
+            if 0 <= target_x < width and 0 <= target_y < height:
+                strength = 0.55 * weight
+                accum[target_y, target_x, :] += np.array([1.0, 0.97, 0.95], dtype=np.float32) * strength
+                energy[target_y, target_x] += strength
+
+        glow = 1.0 - np.exp(-accum * np.array([1.04, 0.96, 1.16], dtype=np.float32))
+        violet_haze = np.clip(energy[..., None] * np.array([0.02, 0.01, 0.07], dtype=np.float32), 0.0, 0.14)
+        warm_highlight = np.clip(energy[..., None] * np.array([0.12, 0.05, 0.0], dtype=np.float32), 0.0, 0.24)
+        white_highlight = np.clip(energy[..., None] * 0.025, 0.0, 0.14)
+        rgb = np.clip(background + glow * 0.92 + violet_haze + warm_highlight, 0.0, 1.0)
+        rgb = rgb * (1.0 - white_highlight * 0.22) + white_highlight
+        return np.power(np.clip(rgb, 0.0, 1.0), 0.82).astype(np.float32)
 
     def _draw_overlay(self, painter: QPainter, text: str) -> None:
         overlay_rect = self.rect().adjusted(18, 18, -18, -18)
