@@ -19,13 +19,18 @@ def _is_runtime_window_error(error: Exception) -> bool:
     return name in {"NoSuchDisplayException", "NoSuchConfigException"} or "Cannot connect" in message
 
 
+def _preview_point_count(full_point_count: int) -> int:
+    preview_ratio = DEFAULT_CONFIG.sampling.preview_points / DEFAULT_CONFIG.sampling.full_points
+    return max(24_000, int(full_point_count * preview_ratio))
+
+
 def build_startup_cloud() -> tuple[OrbitCamera, CloudData]:
     preset = PRESETS[DEFAULT_PRESET_INDEX]
     camera = OrbitCamera.from_settings(DEFAULT_CONFIG.camera)
     cloud = generate_orbital_cloud(
         orbital=preset.orbital,
         settings=DEFAULT_CONFIG.sampling,
-        point_count=DEFAULT_CONFIG.sampling.full_points,
+        point_count=preset.recommended_sample_count,
         accept_power=DEFAULT_CONFIG.sampling.full_accept_power,
         extent_scale=preset.extent_scale,
     )
@@ -67,22 +72,22 @@ def run_window() -> None:
             self.renderer = PointCloudRenderer(self.ctx)
             self.start_time = perf_counter()
             self.camera = startup_camera
-            self.orbital = PRESETS[DEFAULT_PRESET_INDEX].orbital
-            self.visuals = replace(
-                DEFAULT_CONFIG.visuals,
-                density_power=PRESETS[DEFAULT_PRESET_INDEX].density_power,
-                point_size=PRESETS[DEFAULT_PRESET_INDEX].point_size,
-            )
+            default_preset = PRESETS[DEFAULT_PRESET_INDEX]
+            self.orbital = default_preset.orbital
+            self.visuals = DEFAULT_CONFIG.visuals
             self.clipping = DEFAULT_CONFIG.clipping
-            self.extent_scale = PRESETS[DEFAULT_PRESET_INDEX].extent_scale
+            self.extent_scale = default_preset.extent_scale
             self.selected_clip_axis = "x"
             self.preset_index: int | None = DEFAULT_PRESET_INDEX
             self.hud_visible = True
+            self.full_point_count = default_preset.recommended_sample_count
+            self.preview_point_count = _preview_point_count(self.full_point_count)
             self.cache = CloudCache(max_entries=12)
             self.worker = CloudGenerationWorker(DEFAULT_CONFIG.sampling, self.cache)
             self.generation_id = 0
             self.uploaded_quality_rank = 1
             self.cloud_status = f"full {startup_cloud.point_count:,} pts"
+            self._apply_preset_render_defaults(default_preset)
             self.cache.store(
                 CloudCacheKey(
                     orbital=self.orbital,
@@ -149,6 +154,30 @@ def run_window() -> None:
         def _reset_camera(self) -> None:
             self.camera = OrbitCamera.from_settings(DEFAULT_CONFIG.camera)
 
+        def _apply_preset_render_defaults(self, preset) -> None:
+            self.visuals = replace(
+                DEFAULT_CONFIG.visuals,
+                density_power=preset.density_power,
+                point_size=preset.point_size,
+                glow_intensity=(
+                    preset.glow_intensity
+                    if preset.glow_intensity is not None
+                    else DEFAULT_CONFIG.visuals.glow_intensity
+                ),
+                exposure=(
+                    preset.exposure
+                    if preset.exposure is not None
+                    else DEFAULT_CONFIG.visuals.exposure
+                ),
+                color_bias=(
+                    preset.color_bias
+                    if preset.color_bias is not None
+                    else DEFAULT_CONFIG.visuals.color_bias
+                ),
+            )
+            self.full_point_count = preset.recommended_sample_count
+            self.preview_point_count = _preview_point_count(self.full_point_count)
+
         def _queue_cloud_refresh(self) -> None:
             self.generation_id += 1
             self.uploaded_quality_rank = -1
@@ -158,7 +187,7 @@ def run_window() -> None:
                 request_id=self.generation_id,
                 quality="preview",
                 orbital=self.orbital,
-                point_count=DEFAULT_CONFIG.sampling.preview_points,
+                point_count=self.preview_point_count,
                 accept_power=DEFAULT_CONFIG.sampling.preview_accept_power,
                 extent_scale=self.extent_scale,
             )
@@ -172,7 +201,7 @@ def run_window() -> None:
                 request_id=request_id,
                 quality="full",
                 orbital=self.orbital,
-                point_count=DEFAULT_CONFIG.sampling.full_points,
+                point_count=self.full_point_count,
                 accept_power=DEFAULT_CONFIG.sampling.full_accept_power,
                 extent_scale=self.extent_scale,
             )
@@ -201,11 +230,7 @@ def run_window() -> None:
             preset = PRESETS[self.preset_index]
             self.orbital = preset.orbital
             self.extent_scale = preset.extent_scale
-            self.visuals = replace(
-                self.visuals,
-                density_power=preset.density_power,
-                point_size=preset.point_size,
-            )
+            self._apply_preset_render_defaults(preset)
             self._reset_camera()
             self._queue_cloud_refresh()
 
