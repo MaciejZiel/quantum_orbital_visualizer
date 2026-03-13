@@ -13,19 +13,46 @@ uniform mat4 u_projection;
 uniform mat4 u_view;
 uniform float u_point_size;
 uniform float u_extent;
+uniform float u_time;
 
 in vec3 in_position;
 in float in_intensity;
 
 out float v_intensity;
 out vec3 v_cloud_position;
+out float v_seed;
+out float v_view_depth;
+
+float hash13(vec3 value) {
+    vec3 p3 = fract(value * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+vec3 hash33(vec3 value) {
+    return vec3(
+        hash13(value + vec3(1.0, 0.0, 0.0)),
+        hash13(value + vec3(0.0, 1.0, 0.0)),
+        hash13(value + vec3(0.0, 0.0, 1.0))
+    );
+}
 
 void main() {
-    vec4 view_position = u_view * vec4(in_position, 1.0);
+    float seed = hash13(in_position * 0.173 + vec3(in_intensity * 0.31));
+    vec3 drift_dir = normalize(hash33(in_position * 0.111 + seed) * 2.0 - 1.0 + vec3(0.001));
+    float drift_phase = u_time * (0.38 + seed * 0.82) + seed * 6.2831853;
+    float drift_scale = u_extent * 0.0032 * (0.18 + 0.82 * in_intensity);
+    vec3 animated_position = in_position + drift_dir * sin(drift_phase) * drift_scale;
+
+    vec4 view_position = u_view * vec4(animated_position, 1.0);
+    float depth = max(1.5, -view_position.z);
+    float size_bias = mix(0.42, 0.95, pow(in_intensity, 0.72));
     gl_Position = u_projection * view_position;
-    gl_PointSize = clamp(u_point_size * 180.0 / max(1.0, -view_position.z), 1.0, 30.0);
+    gl_PointSize = clamp(u_point_size * size_bias * 26.0 / depth, 1.2, 11.0);
     v_intensity = in_intensity;
-    v_cloud_position = in_position / max(u_extent, 0.0001);
+    v_cloud_position = animated_position / max(u_extent, 0.0001);
+    v_seed = seed;
+    v_view_depth = depth;
 }
 """
 
@@ -39,9 +66,12 @@ uniform float u_density_floor;
 uniform float u_density_power;
 uniform float u_color_bias;
 uniform float u_exposure;
+uniform float u_time;
 
 in float v_intensity;
 in vec3 v_cloud_position;
+in float v_seed;
+in float v_view_depth;
 
 out vec4 frag_color;
 
@@ -65,16 +95,32 @@ void main() {
 
     vec2 centered = gl_PointCoord * 2.0 - 1.0;
     float radius_squared = dot(centered, centered);
-    if (radius_squared > 1.0) {
+    float edge_mask = 1.0 - smoothstep(0.42, 1.05, radius_squared);
+    if (edge_mask <= 0.001) {
         discard;
     }
 
-    float radial_falloff = exp(-radius_squared * 5.0);
     float density = clamp((v_intensity - u_density_floor) / max(0.0001, 1.0 - u_density_floor), 0.0, 1.0);
     density = pow(density, u_density_power);
+    float dense_core = pow(density, 0.95);
+    float diffuse_density = pow(density, 0.22);
 
-    float energy = radial_falloff * mix(0.045, 1.0, density) * u_glow_intensity * u_exposure;
-    vec3 color = ramp(density);
+    float haze = exp(-radius_squared * 1.8);
+    float plume = exp(-radius_squared * mix(8.5, 15.0, dense_core));
+    float sparkle = exp(-radius_squared * 28.0);
+
+    float shimmer = 0.88 + 0.12 * sin(u_time * (1.4 + v_seed * 2.2) + v_seed * 37.0 + radius_squared * 13.0);
+    float grain = 0.82 + 0.18 * sin(u_time * 0.9 + v_seed * 53.0 + centered.x * 17.0 - centered.y * 11.0);
+    float depth_fade = mix(1.0, 0.68, clamp(v_view_depth / 42.0, 0.0, 1.0));
+
+    float haze_energy = haze * mix(0.016, 0.24, diffuse_density);
+    float plume_energy = plume * mix(0.0, 0.74, dense_core);
+    float sparkle_energy = sparkle * pow(density, 2.8) * 0.22;
+    float energy = (haze_energy + plume_energy + sparkle_energy) * edge_mask * shimmer * grain;
+    energy *= u_glow_intensity * u_exposure * depth_fade;
+
+    vec3 color = ramp(mix(density * 0.78, density, 0.66 + 0.34 * shimmer));
+    color = mix(color, vec3(1.0, 0.985, 0.92), dense_core * 0.42 + sparkle_energy * 1.6);
     frag_color = vec4(color * energy, energy);
 }
 """
@@ -115,6 +161,7 @@ class PointCloudRenderer:
         view_matrix: np.ndarray,
         visuals: VisualSettings,
         clipping: ClipSettings,
+        time_seconds: float,
     ) -> None:
         if self._vao is None:
             return
@@ -128,6 +175,7 @@ class PointCloudRenderer:
         self._program["u_density_power"].value = visuals.density_power
         self._program["u_color_bias"].value = visuals.color_bias
         self._program["u_exposure"].value = visuals.exposure
+        self._program["u_time"].value = time_seconds
         self._program["u_clip_min"].value = (
             clipping.x.minimum,
             clipping.y.minimum,

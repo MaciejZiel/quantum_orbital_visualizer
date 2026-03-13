@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import replace
+from time import perf_counter
 
 from .clipping import adjust_clip, reset_clipping
 from .camera import OrbitCamera
@@ -64,6 +65,7 @@ def run_window() -> None:
             self.ctx.enable(moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE)
             self.ctx.blend_func = moderngl.ONE, moderngl.ONE
             self.renderer = PointCloudRenderer(self.ctx)
+            self.start_time = perf_counter()
             self.camera = startup_camera
             self.orbital = PRESETS[1].orbital
             self.visuals = replace(
@@ -226,7 +228,13 @@ def run_window() -> None:
             aspect_ratio = max(self.width / max(self.height, 1), 1e-4)
             projection = self.camera.projection_matrix(aspect_ratio)
             view = self.camera.view_matrix()
-            self.renderer.render(projection, view, self.visuals, self.clipping)
+            self.renderer.render(
+                projection,
+                view,
+                self.visuals,
+                self.clipping,
+                perf_counter() - self.start_time,
+            )
             if self.hud_visible:
                 self.hud_label.draw()
 
