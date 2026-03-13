@@ -125,7 +125,11 @@ def run_window() -> None:
                     f"Preset [ / ]: {preset_label}",
                     f"Orbital I/O n={self.orbital.n} | K/L l={self.orbital.l} | N/M m={self.orbital.m}",
                     f"Exposure 1/2 {self.visuals.exposure:.2f} | Density 3/4 {self.visuals.density_power:.2f}",
-                    f"Point size 5/6 {self.visuals.point_size:.2f} | Glow 7/8 {self.visuals.glow_intensity:.2f}",
+                    (
+                        f"Point size 5/6 {self.visuals.point_size:.2f} | "
+                        f"Glow 7/8 {self.visuals.glow_intensity:.2f} | "
+                        f"Color 9/0 {self.visuals.color_bias:.2f}"
+                    ),
                     (
                         f"Clip {self.selected_clip_axis.upper()} via X/Y/Z | "
                         f"min ,/. {selected_clip.minimum:.2f} | "
@@ -301,6 +305,16 @@ def run_window() -> None:
                 self.visuals = replace(
                     self.visuals,
                     glow_intensity=min(3.5, self.visuals.glow_intensity + 0.08),
+                )
+            elif symbol == key._9:
+                self.visuals = replace(
+                    self.visuals,
+                    color_bias=max(0.55, self.visuals.color_bias - 0.04),
+                )
+            elif symbol == key._0:
+                self.visuals = replace(
+                    self.visuals,
+                    color_bias=min(1.35, self.visuals.color_bias + 0.04),
                 )
             elif symbol == key.X:
                 self.selected_clip_axis = "x"
