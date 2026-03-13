@@ -3,8 +3,9 @@ from __future__ import annotations
 import math
 import sys
 
+import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPen, QRadialGradient, QWheelEvent
+from PySide6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPen, QPolygonF, QRadialGradient, QWheelEvent
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from ..config import DEFAULT_CONFIG
 from ..presets import DEFAULT_PRESET_INDEX, OrbitalPreset, PRESETS
+from ..sampling import generate_orbital_cloud
 from .theme import apply_app_theme
 
 
@@ -62,9 +64,17 @@ class OrbitalPreviewWidget(QWidget):
         self._target_zoom = 1.0
         self._auto_motion_enabled = True
         self._last_drag_position: QPointF | None = None
+        self._base_positions = np.zeros((0, 3), dtype=np.float32)
+        self._density = np.zeros((0,), dtype=np.float32)
+        self._intensity = np.zeros((0,), dtype=np.float32)
+        self._phase_offsets = np.zeros((0,), dtype=np.float32)
+        self._drift_dirs = np.zeros((0, 3), dtype=np.float32)
+        self._swirl_dirs = np.zeros((0, 3), dtype=np.float32)
+        self._bucket_ids = np.zeros((0,), dtype=np.int8)
         self.setObjectName("ViewportFrame")
         self.setMinimumSize(780, 720)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._rebuild_particle_preview()
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._advance_animation)
@@ -72,6 +82,7 @@ class OrbitalPreviewWidget(QWidget):
 
     def set_preset(self, preset: OrbitalPreset) -> None:
         self._preset = preset
+        self._rebuild_particle_preview()
         self.update()
 
     def set_auto_motion_enabled(self, enabled: bool) -> None:
@@ -97,8 +108,60 @@ class OrbitalPreviewWidget(QWidget):
         center = QPointF(rect.center())
         radius = min(rect.width(), rect.height()) * 0.36 * self._zoom
         self._draw_background(painter, rect, center, radius)
-        self._draw_orbital_shape(painter, center, radius)
+        self._draw_particle_cloud(painter, rect, center, radius)
         self._draw_viewport_badges(painter, rect)
+
+    def _rebuild_particle_preview(self) -> None:
+        sampling = DEFAULT_CONFIG.sampling
+        point_count = max(6_500, min(16_000, self._preset.recommended_sample_count // 18))
+        cloud = generate_orbital_cloud(
+            orbital=self._preset.orbital,
+            settings=sampling,
+            point_count=point_count,
+            accept_power=sampling.preview_accept_power,
+            extent_scale=self._preset.extent_scale,
+        )
+        if cloud.point_count == 0:
+            self._base_positions = np.zeros((0, 3), dtype=np.float32)
+            self._density = np.zeros((0,), dtype=np.float32)
+            self._intensity = np.zeros((0,), dtype=np.float32)
+            self._phase_offsets = np.zeros((0,), dtype=np.float32)
+            self._drift_dirs = np.zeros((0, 3), dtype=np.float32)
+            self._swirl_dirs = np.zeros((0, 3), dtype=np.float32)
+            self._bucket_ids = np.zeros((0,), dtype=np.int8)
+            return
+
+        radial_extent = float(np.quantile(np.linalg.norm(cloud.positions, axis=1), 0.995) + 1e-6)
+        positions = (cloud.positions / radial_extent).astype(np.float32, copy=False)
+        density = np.clip(cloud.density, 0.0, 1.0).astype(np.float32, copy=False)
+        intensity = np.clip(cloud.intensity, 0.0, 1.0).astype(np.float32, copy=False)
+
+        anchor = positions @ np.array([11.37, 7.91, 5.63], dtype=np.float32)
+        phase_offsets = np.mod(anchor * 3.17 + density * 6.4, math.tau).astype(np.float32, copy=False)
+
+        drift_dirs = np.stack(
+            (
+                np.sin(anchor * 0.71 + positions[:, 1] * 5.2),
+                np.cos(anchor * 1.09 - positions[:, 2] * 4.7),
+                np.sin(anchor * 0.43 + positions[:, 0] * 6.1),
+            ),
+            axis=1,
+        ).astype(np.float32, copy=False)
+        drift_dirs /= np.maximum(np.linalg.norm(drift_dirs, axis=1, keepdims=True), 1e-6)
+
+        swirl_dirs = np.cross(positions, drift_dirs)
+        swirl_dirs /= np.maximum(np.linalg.norm(swirl_dirs, axis=1, keepdims=True), 1e-6)
+
+        intensity_response = np.clip(np.power(intensity, 0.72), 0.0, 1.0)
+        bucket_ids = np.clip(np.floor(intensity_response * 6.0), 0, 5).astype(np.int8, copy=False)
+
+        self._base_positions = positions
+        self._density = density
+        self._intensity = intensity
+        self._phase_offsets = phase_offsets
+        self._drift_dirs = drift_dirs
+        self._swirl_dirs = swirl_dirs.astype(np.float32, copy=False)
+        self._bucket_ids = bucket_ids
 
     def _draw_background(self, painter: QPainter, rect: QRectF, center: QPointF, radius: float) -> None:
         vignette = QRadialGradient(center, max(rect.width(), rect.height()) * 0.58)
@@ -120,117 +183,114 @@ class OrbitalPreviewWidget(QWidget):
         painter.setBrush(QBrush(outer))
         painter.drawEllipse(drift_center, radius * 1.6, radius * 1.45)
 
-    def _draw_orbital_shape(self, painter: QPainter, center: QPointF, radius: float) -> None:
-        orbital = self._preset.orbital
-        pulse = 0.96 + math.sin(self._phase * 0.9) * 0.04
-
-        if orbital.l == 0 and orbital.n == 1:
-            self._draw_glow(painter, center, radius * 0.72 * pulse, (1.0, 1.0))
-            self._draw_glow(painter, center, radius * 0.28 * pulse, (1.0, 1.0), hot=True)
+    def _draw_particle_cloud(self, painter: QPainter, rect: QRectF, center: QPointF, radius: float) -> None:
+        if self._base_positions.shape[0] == 0:
             return
 
-        if orbital.l == 0 and orbital.n == 2:
-            self._draw_glow(painter, center, radius * 0.92 * pulse, (1.0, 1.0))
-            painter.setBrush(QColor(5, 6, 10, 220))
-            painter.setPen(Qt.NoPen)
-            painter.drawEllipse(center, radius * 0.36, radius * 0.36)
-            self._draw_glow(painter, center, radius * 0.30 * pulse, (1.0, 1.0), hot=True)
-            return
+        drift_phase = self._phase * 0.92 + self._phase_offsets
+        shimmer_phase = self._phase * 0.53 + self._phase_offsets * 1.73
+        outer_weight = 1.0 - self._intensity
+        drift_amount = 0.012 + outer_weight * 0.022
+        shimmer_amount = 0.006 + outer_weight * 0.013
 
-        if orbital.l == 1:
-            phase = math.sin(self._phase * 0.75) * radius * 0.025
-            lobes = (
-                self._project_point(center, radius, 0.0, -0.56 - phase / radius),
-                self._project_point(center, radius, 0.0, 0.56 + phase / radius),
-            )
-            for lobe_center in lobes:
-                self._draw_glow(painter, lobe_center, radius * 0.56 * pulse, (0.92, 1.14))
-                self._draw_glow(painter, lobe_center, radius * 0.20 * pulse, (0.95, 1.10), hot=True)
-            painter.setBrush(QColor(5, 6, 10, 210))
-            painter.setPen(Qt.NoPen)
-            painter.drawRoundedRect(
-                QRectF(center.x() - radius * 0.08, center.y() - radius * 0.82, radius * 0.16, radius * 1.64),
-                18,
-                18,
-            )
-            return
+        animated_positions = (
+            self._base_positions
+            + self._drift_dirs * (np.sin(drift_phase)[:, None] * drift_amount[:, None])
+            + self._swirl_dirs * (np.cos(shimmer_phase)[:, None] * shimmer_amount[:, None])
+        )
 
-        if orbital.l == 2 and orbital.m == 0:
-            phase = math.sin(self._phase * 0.82) * radius * 0.03
-            top = self._project_point(center, radius, 0.0, -0.62 - phase / radius)
-            bottom = self._project_point(center, radius, 0.0, 0.62 + phase / radius)
-            self._draw_glow(painter, top, radius * 0.48 * pulse, (0.92, 1.18))
-            self._draw_glow(painter, bottom, radius * 0.48 * pulse, (0.92, 1.18))
-            self._draw_ring(painter, center, radius * 0.60, radius * 0.24)
-            return
-
-        lobe_angle = 0.0 if orbital.m > 0 else math.pi / 4.0
-        for index in range(4):
-            angle = lobe_angle + index * math.pi * 0.5
-            drift = math.sin(self._phase * 0.7 + index * 0.6) * radius * 0.018
-            lobe_center = self._project_point(
-                center,
-                radius,
-                math.cos(angle) * (0.60 + drift / radius),
-                math.sin(angle) * (0.60 + drift / radius),
-            )
-            self._draw_glow(painter, lobe_center, radius * 0.36 * pulse, (1.0, 1.0))
-            self._draw_glow(painter, lobe_center, radius * 0.16 * pulse, (1.0, 1.0), hot=True)
-
-    def _project_point(self, center: QPointF, radius: float, nx: float, ny: float) -> QPointF:
         cos_yaw = math.cos(self._yaw)
         sin_yaw = math.sin(self._yaw)
-        rotated_x = nx * cos_yaw - ny * sin_yaw
-        rotated_y = nx * sin_yaw + ny * cos_yaw
-        return QPointF(
-            center.x() + rotated_x * radius + self._yaw * radius * 0.24,
-            center.y() + rotated_y * radius * (0.92 + abs(self._pitch) * 0.18) + self._pitch * radius * 0.58,
-        )
+        cos_pitch = math.cos(self._pitch)
+        sin_pitch = math.sin(self._pitch)
 
-    def _draw_glow(
-        self,
-        painter: QPainter,
-        center: QPointF,
-        radius: float,
-        stretch: tuple[float, float],
-        hot: bool = False,
-    ) -> None:
+        x1 = animated_positions[:, 0] * cos_yaw + animated_positions[:, 2] * sin_yaw
+        z1 = -animated_positions[:, 0] * sin_yaw + animated_positions[:, 2] * cos_yaw
+        y2 = animated_positions[:, 1] * cos_pitch - z1 * sin_pitch
+        z2 = animated_positions[:, 1] * sin_pitch + z1 * cos_pitch
+
+        camera_distance = 3.35
+        depth = z2 + camera_distance
+        visible_mask = depth > 0.55
+        if not np.any(visible_mask):
+            return
+
+        projection = radius * 0.96 / np.maximum(depth, 0.55)
+        screen_x = center.x() + x1 * projection
+        screen_y = center.y() - y2 * projection
+
+        visible_mask &= (
+            (screen_x >= rect.left() - radius * 0.12)
+            & (screen_x <= rect.right() + radius * 0.12)
+            & (screen_y >= rect.top() - radius * 0.12)
+            & (screen_y <= rect.bottom() + radius * 0.12)
+        )
+        if not np.any(visible_mask):
+            return
+
         painter.save()
-        painter.translate(center)
-        painter.scale(stretch[0], stretch[1])
-        painter.translate(-center)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setCompositionMode(QPainter.CompositionMode_Plus)
 
-        gradient = QRadialGradient(center, radius)
-        gradient.setColorAt(0.0, QColor(255, 248, 230, 245 if hot else 170))
-        gradient.setColorAt(0.16, QColor(255, 215, 78, 225 if hot else 145))
-        gradient.setColorAt(0.36, QColor(255, 90, 38, 155))
-        gradient.setColorAt(0.64, QColor(214, 46, 160, 96))
-        gradient.setColorAt(0.88, QColor(122, 28, 255, 42))
-        gradient.setColorAt(1.0, QColor(0, 0, 0, 0))
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QBrush(gradient))
-        painter.drawEllipse(center, radius, radius)
+        halo_specs = (
+            (QColor(90, 34, 255, 14), 4.6),
+            (QColor(154, 44, 255, 16), 4.3),
+            (QColor(226, 46, 182, 18), 4.0),
+            (QColor(255, 92, 82, 18), 3.7),
+            (QColor(255, 162, 68, 20), 3.2),
+            (QColor(255, 225, 148, 24), 2.8),
+        )
+        core_specs = (
+            QColor(150, 80, 255, 30),
+            QColor(214, 76, 246, 36),
+            QColor(255, 86, 170, 42),
+            QColor(255, 112, 72, 48),
+            QColor(255, 206, 102, 62),
+            QColor(255, 246, 232, 84),
+        )
+        sparkle_specs = (
+            None,
+            None,
+            None,
+            None,
+            None,
+            QColor(255, 252, 245, 92),
+        )
+
+        visible_buckets = self._bucket_ids[visible_mask]
+        visible_x = screen_x[visible_mask]
+        visible_y = screen_y[visible_mask]
+
+        for bucket_index, (color, width) in enumerate(halo_specs):
+            bucket_mask = visible_buckets == bucket_index
+            if not np.any(bucket_mask):
+                continue
+            points = QPolygonF(
+                [QPointF(float(x), float(y)) for x, y in zip(visible_x[bucket_mask], visible_y[bucket_mask])]
+            )
+            painter.setPen(QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPoints(points)
+
+        for bucket_index, color in enumerate(core_specs):
+            bucket_mask = visible_buckets == bucket_index
+            if not np.any(bucket_mask):
+                continue
+            width = 0.95 + bucket_index * 0.12
+            points = QPolygonF(
+                [QPointF(float(x), float(y)) for x, y in zip(visible_x[bucket_mask], visible_y[bucket_mask])]
+            )
+            painter.setPen(QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPoints(points)
+
+        hot_mask = visible_mask & (self._intensity > 0.9)
+        if np.any(hot_mask):
+            sparkle_points = QPolygonF(
+                [QPointF(float(x), float(y)) for x, y in zip(screen_x[hot_mask], screen_y[hot_mask])]
+            )
+            painter.setPen(QPen(sparkle_specs[-1], 0.9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPoints(sparkle_points)
+
         painter.restore()
-
-    def _draw_ring(self, painter: QPainter, center: QPointF, width_radius: float, height_radius: float) -> None:
-        rect = QRectF(
-            center.x() - width_radius,
-            center.y() - height_radius,
-            width_radius * 2.0,
-            height_radius * 2.0,
-        )
-        path = QPainterPath()
-        path.addEllipse(rect)
-        gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        gradient.setColorAt(0.0, QColor(178, 35, 238, 110))
-        gradient.setColorAt(0.35, QColor(255, 110, 40, 128))
-        gradient.setColorAt(0.75, QColor(255, 224, 120, 120))
-        gradient.setColorAt(1.0, QColor(198, 52, 174, 96))
-        painter.setPen(
-            QPen(QBrush(gradient), max(12.0, rect.height() * 0.42), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        )
-        painter.setBrush(Qt.NoBrush)
-        painter.drawPath(path)
 
     def _draw_viewport_badges(self, painter: QPainter, rect: QRectF) -> None:
         badge_rect = QRectF(rect.left() + 18, rect.bottom() - 54, 380, 36)
@@ -241,7 +301,7 @@ class OrbitalPreviewWidget(QWidget):
         painter.drawText(
             badge_rect.adjusted(14, 0, -14, 0),
             Qt.AlignVCenter | Qt.AlignLeft,
-            f"Drag to orbit · wheel to zoom · {self._preset.display_name}",
+            f"Particle preview · drag to orbit · wheel to zoom · {self._preset.display_name}",
         )
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
