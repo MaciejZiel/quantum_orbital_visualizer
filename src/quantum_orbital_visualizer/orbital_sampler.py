@@ -48,20 +48,24 @@ def sample_orbital_cloud(parameters: OrbitalParameters) -> np.ndarray:
     core = np.exp(-radius_norm**2 * 1.3)
     halo = np.clip(1.0 - np.abs(radius_norm - 0.76) * 1.8, 0.0, 1.0)
 
-    purple = np.array([0.52, 0.18, 0.96], dtype="f4")
-    magenta = np.array([0.82, 0.28, 0.97], dtype="f4")
-    orange = np.array([1.00, 0.48, 0.20], dtype="f4")
+    violet = np.array([0.19, 0.06, 0.54], dtype="f4")
+    purple = np.array([0.58, 0.18, 0.95], dtype="f4")
+    crimson = np.array([0.93, 0.16, 0.34], dtype="f4")
+    orange = np.array([1.00, 0.52, 0.12], dtype="f4")
     white = np.array([1.00, 0.97, 0.95], dtype="f4")
 
     density_mix = density[:, None]
     halo_mix = halo[:, None]
     core_mix = core[:, None]
+    warmth = np.clip(0.18 + density * 0.82 + halo * 0.26 - core * 0.10, 0.0, 1.0)[:, None]
+    outer = np.clip(1.0 - density * 0.78, 0.0, 1.0)[:, None]
 
     colors = (
-        purple * (1.0 - density_mix * 0.72)
-        + magenta * (halo_mix * 0.45 + density_mix * 0.18)
-        + orange * (density_mix * 0.68)
-        + white * (core_mix * 0.74 + density_mix * 0.38)
+        violet * outer
+        + purple * (0.38 + halo_mix * 0.54) * (1.0 - density_mix * 0.44)
+        + crimson * (warmth * 0.48 + density_mix * 0.18)
+        + orange * (warmth * 0.62 + density_mix * 0.36)
+        + white * (core_mix * 0.82 + density_mix * 0.24)
     )
     colors = np.clip(colors, 0.0, 1.0)
 
