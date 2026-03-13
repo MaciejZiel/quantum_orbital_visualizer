@@ -8,7 +8,7 @@ from .clipping import adjust_clip, reset_clipping
 from .camera import OrbitCamera
 from .config import DEFAULT_CONFIG
 from .perf import CloudCache, CloudCacheKey, CloudGenerationWorker
-from .presets import PRESETS
+from .presets import DEFAULT_PRESET_INDEX, PRESETS
 from .sampling import CloudData
 from .sampling import generate_orbital_cloud
 
@@ -20,7 +20,7 @@ def _is_runtime_window_error(error: Exception) -> bool:
 
 
 def build_startup_cloud() -> tuple[OrbitCamera, CloudData]:
-    preset = PRESETS[1]
+    preset = PRESETS[DEFAULT_PRESET_INDEX]
     camera = OrbitCamera.from_settings(DEFAULT_CONFIG.camera)
     cloud = generate_orbital_cloud(
         orbital=preset.orbital,
@@ -67,16 +67,16 @@ def run_window() -> None:
             self.renderer = PointCloudRenderer(self.ctx)
             self.start_time = perf_counter()
             self.camera = startup_camera
-            self.orbital = PRESETS[1].orbital
+            self.orbital = PRESETS[DEFAULT_PRESET_INDEX].orbital
             self.visuals = replace(
                 DEFAULT_CONFIG.visuals,
-                density_power=PRESETS[1].density_power,
-                point_size=PRESETS[1].point_size,
+                density_power=PRESETS[DEFAULT_PRESET_INDEX].density_power,
+                point_size=PRESETS[DEFAULT_PRESET_INDEX].point_size,
             )
             self.clipping = DEFAULT_CONFIG.clipping
-            self.extent_scale = PRESETS[1].extent_scale
+            self.extent_scale = PRESETS[DEFAULT_PRESET_INDEX].extent_scale
             self.selected_clip_axis = "x"
-            self.preset_index: int | None = 1
+            self.preset_index: int | None = DEFAULT_PRESET_INDEX
             self.hud_visible = True
             self.cache = CloudCache(max_entries=12)
             self.worker = CloudGenerationWorker(DEFAULT_CONFIG.sampling, self.cache)
