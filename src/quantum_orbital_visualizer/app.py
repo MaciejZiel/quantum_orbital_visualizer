@@ -6,6 +6,7 @@ from dataclasses import replace
 from .clipping import adjust_clip, reset_clipping
 from .camera import OrbitCamera
 from .config import DEFAULT_CONFIG
+from .perf import CloudCache, CloudCacheKey, CloudGenerationWorker
 from .presets import PRESETS
 from .sampling import CloudData
 from .sampling import generate_orbital_cloud
@@ -69,6 +70,21 @@ def run_window() -> None:
             self.selected_clip_axis = "x"
             self.preset_index: int | None = 1
             self.hud_visible = True
+            self.cache = CloudCache(max_entries=12)
+            self.worker = CloudGenerationWorker(DEFAULT_CONFIG.sampling, self.cache)
+            self.generation_id = 0
+            self.uploaded_quality_rank = 1
+            self.cloud_status = f"full {startup_cloud.point_count:,} pts"
+            self.cache.store(
+                CloudCacheKey(
+                    orbital=self.orbital,
+                    point_count=startup_cloud.point_count,
+                    accept_power=DEFAULT_CONFIG.sampling.full_accept_power,
+                    extent_scale=self.extent_scale,
+                    seed=DEFAULT_CONFIG.sampling.seed,
+                ),
+                startup_cloud,
+            )
             self.renderer.upload_cloud(startup_cloud)
             self.hud_label = pyglet.text.Label(
                 "",
@@ -86,6 +102,7 @@ def run_window() -> None:
             pyglet.clock.schedule_interval(self._tick, 1.0 / 144.0)
 
         def _tick(self, _dt: float) -> None:
+            self._drain_cloud_results()
             self.invalid = True
 
         def _update_hud(self) -> None:
@@ -98,6 +115,7 @@ def run_window() -> None:
             self.hud_label.text = "\n".join(
                 (
                     "Mouse: LMB orbit | RMB/MMB pan | Wheel zoom",
+                    f"Cloud: {self.cloud_status}",
                     f"Preset [ / ]: {preset_label}",
                     f"Orbital I/O n={self.orbital.n} | K/L l={self.orbital.l} | N/M m={self.orbital.m}",
                     f"Exposure 1/2 {self.visuals.exposure:.2f} | Density 3/4 {self.visuals.density_power:.2f}",
@@ -114,16 +132,51 @@ def run_window() -> None:
         def _reset_camera(self) -> None:
             self.camera = OrbitCamera.from_settings(DEFAULT_CONFIG.camera)
 
-        def _regenerate_cloud(self) -> None:
-            cloud = generate_orbital_cloud(
+        def _queue_cloud_refresh(self) -> None:
+            self.generation_id += 1
+            self.uploaded_quality_rank = -1
+            self.cloud_status = "preview queued"
+            self._update_hud()
+            self.worker.submit(
+                request_id=self.generation_id,
+                quality="preview",
                 orbital=self.orbital,
-                settings=DEFAULT_CONFIG.sampling,
+                point_count=DEFAULT_CONFIG.sampling.preview_points,
+                accept_power=DEFAULT_CONFIG.sampling.preview_accept_power,
+                extent_scale=self.extent_scale,
+            )
+            pyglet.clock.unschedule(self._queue_full_quality)
+            pyglet.clock.schedule_once(self._queue_full_quality, 0.18, self.generation_id)
+
+        def _queue_full_quality(self, _dt: float, request_id: int) -> None:
+            if request_id != self.generation_id:
+                return
+            self.worker.submit(
+                request_id=request_id,
+                quality="full",
+                orbital=self.orbital,
                 point_count=DEFAULT_CONFIG.sampling.full_points,
                 accept_power=DEFAULT_CONFIG.sampling.full_accept_power,
                 extent_scale=self.extent_scale,
             )
-            self.renderer.upload_cloud(cloud)
-            self._update_hud()
+
+        def _drain_cloud_results(self) -> None:
+            while True:
+                result = self.worker.poll_result()
+                if result is None:
+                    return
+                if result.request_id != self.generation_id:
+                    continue
+
+                quality_rank = 0 if result.quality == "preview" else 1
+                if quality_rank < self.uploaded_quality_rank:
+                    continue
+
+                self.renderer.upload_cloud(result.cloud)
+                self.uploaded_quality_rank = quality_rank
+                source = "cache" if result.cached else "generated"
+                self.cloud_status = f"{result.quality} {result.cloud.point_count:,} pts ({source})"
+                self._update_hud()
 
         def _apply_preset(self, step: int) -> None:
             current_index = self.preset_index if self.preset_index is not None else 0
@@ -137,7 +190,7 @@ def run_window() -> None:
                 point_size=preset.point_size,
             )
             self._reset_camera()
-            self._regenerate_cloud()
+            self._queue_cloud_refresh()
 
         def _adjust_orbital(self, n_delta: int = 0, l_delta: int = 0, m_delta: int = 0) -> None:
             self.orbital = replace(
@@ -147,7 +200,7 @@ def run_window() -> None:
                 m=self.orbital.m + m_delta,
             ).normalized()
             self.preset_index = None
-            self._regenerate_cloud()
+            self._queue_cloud_refresh()
 
         def on_resize(self, width: int, height: int) -> None:
             if not hasattr(self, "ctx"):
@@ -265,6 +318,11 @@ def run_window() -> None:
                 self.hud_visible = not self.hud_visible
 
             self._update_hud()
+
+        def on_close(self) -> None:
+            pyglet.clock.unschedule(self._queue_full_quality)
+            self.worker.stop()
+            super().on_close()
 
     OrbitalWindow()
     pyglet.app.run(interval=1.0 / 144.0)
