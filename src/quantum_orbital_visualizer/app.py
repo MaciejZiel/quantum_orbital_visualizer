@@ -330,6 +330,15 @@ def run_window() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Quantum orbital cloud visualizer")
-    parser.parse_args(argv)
+    parser.add_argument(
+        "--benchmark",
+        action="store_true",
+        help="Run the headless sampling benchmark instead of opening the window.",
+    )
+    args = parser.parse_args(argv)
+    if args.benchmark:
+        from .benchmarks import run_sampling_benchmark
+
+        return run_sampling_benchmark()
     run_window()
     return 0
