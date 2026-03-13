@@ -43,7 +43,7 @@ def run_window() -> None:
     from pyglet import gl
     from pyglet.window import key, mouse
 
-    from .rendering import PointCloudRenderer
+    from .rendering import CloudPostprocess, PointCloudRenderer
 
     pyglet.options["debug_gl"] = False
     startup_camera, startup_cloud = build_startup_cloud()
@@ -70,6 +70,7 @@ def run_window() -> None:
             self.ctx.enable(moderngl.BLEND | moderngl.PROGRAM_POINT_SIZE)
             self.ctx.blend_func = moderngl.ONE, moderngl.ONE
             self.renderer = PointCloudRenderer(self.ctx)
+            self.postprocess = CloudPostprocess(self.ctx, (self.width, self.height))
             self.start_time = perf_counter()
             self.camera = startup_camera
             default_preset = PRESETS[DEFAULT_PRESET_INDEX]
@@ -268,6 +269,7 @@ def run_window() -> None:
             if not hasattr(self, "ctx"):
                 return
             self.ctx.viewport = (0, 0, width, height)
+            self.postprocess.resize(width, height)
             if hasattr(self, "hud_label"):
                 self.hud_label.y = height - 18
                 self.hud_label.width = max(240, min(520, width - 32))
@@ -277,8 +279,7 @@ def run_window() -> None:
                 self.preset_list_label.width = max(240, min(340, width // 3))
 
         def on_draw(self) -> None:
-            self.clear()
-            self.ctx.clear(0.0, 0.0, 0.0, 1.0)
+            self.postprocess.begin_scene()
             aspect_ratio = max(self.width / max(self.height, 1), 1e-4)
             projection = self.camera.projection_matrix(aspect_ratio)
             view = self.camera.view_matrix()
@@ -289,7 +290,10 @@ def run_window() -> None:
                 self.clipping,
                 perf_counter() - self.start_time,
             )
+            self.postprocess.composite_to_screen()
             if self.hud_visible:
+                self.ctx.enable(moderngl.BLEND)
+                self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
                 self.hud_label.draw()
                 self.preset_list_label.draw()
 
