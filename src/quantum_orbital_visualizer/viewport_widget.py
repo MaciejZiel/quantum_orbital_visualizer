@@ -64,6 +64,8 @@ class SoftwareOrbitalWidget(QWidget):
             axis=1,
         )
         world = (model @ homogenous.T).T[:, :3]
+        world[:, :2] *= 1.4
+        world[:, 2] *= 1.2
         camera_z = world[:, 2] - self._distance
         visible = camera_z < -0.2
         if not np.any(visible):
@@ -75,10 +77,10 @@ class SoftwareOrbitalWidget(QWidget):
         colors = colors[visible]
         weights = weights[visible]
 
-        focal_length = min(self.width(), self.height()) * 0.78
+        focal_length = min(self.width(), self.height()) * 0.94
         screen_x = world[:, 0] / -camera_z * focal_length + self.width() * 0.5
         screen_y = -world[:, 1] / -camera_z * focal_length + self.height() * 0.5
-        radius = np.clip(weights * 10.5 / (-camera_z), 1.0, 8.0)
+        radius = np.clip(0.7 + weights * 4.0 / (-camera_z), 0.8, 4.5)
 
         inside = (
             (screen_x >= -12.0)
@@ -99,7 +101,7 @@ class SoftwareOrbitalWidget(QWidget):
         order = np.argsort(camera_z)
         painter.setPen(Qt.PenStyle.NoPen)
         for index in order:
-            alpha = max(36, min(220, int(88 + radius[index] * 18)))
+            alpha = max(42, min(210, int(70 + radius[index] * 20)))
             color = QColor.fromRgbF(
                 float(colors[index, 0]),
                 float(colors[index, 1]),
@@ -213,7 +215,7 @@ class SoftwareOrbitalWidget(QWidget):
             self.update()
 
     def _update_cloud(self) -> None:
-        preview_particles = min(self._parameters.particle_count, 8_000)
+        preview_particles = min(self._parameters.particle_count, 24_000)
         preview_parameters = replace(self._parameters, particle_count=preview_particles)
         self._cloud = sample_orbital_cloud(preview_parameters)
 
@@ -251,8 +253,10 @@ class OrbitalViewport(QWidget):
         self._backend_check_timer.timeout.connect(self._ensure_visible_backend)
 
         platform_name = os.environ.get("QT_QPA_PLATFORM", "").lower()
+        prefer_gl = os.environ.get("QOV_ENABLE_GL", "").lower() in {"1", "true", "yes"}
         force_software = (
-            os.environ.get("QOV_FORCE_SOFTWARE", "").lower() in {"1", "true", "yes"}
+            not prefer_gl
+            or os.environ.get("QOV_FORCE_SOFTWARE", "").lower() in {"1", "true", "yes"}
             or platform_name in {"offscreen", "minimal", "minimalegl", "linuxfb"}
         )
         if not force_software:

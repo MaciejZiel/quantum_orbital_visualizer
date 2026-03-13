@@ -62,21 +62,21 @@ class OrbitalControlPanel(QWidget):
 
         self.preset_combo = QComboBox()
         self.preset_combo.addItems(PRESET_STATES)
-        self.preset_combo.setCurrentText("Hydrogen 2p")
+        self.preset_combo.setCurrentText("Hydrogen 3d")
 
         self.n_spin = QSpinBox()
         self.n_spin.setRange(1, 7)
-        self.n_spin.setValue(2)
+        self.n_spin.setValue(3)
         self.n_spin.valueChanged.connect(self._sync_quantum_bounds)
 
         self.l_spin = QSpinBox()
-        self.l_spin.setRange(0, 1)
-        self.l_spin.setValue(1)
+        self.l_spin.setRange(0, 2)
+        self.l_spin.setValue(2)
         self.l_spin.valueChanged.connect(self._sync_m_bounds)
 
         self.m_spin = QSpinBox()
-        self.m_spin.setRange(-1, 1)
-        self.m_spin.setValue(0)
+        self.m_spin.setRange(-2, 2)
+        self.m_spin.setValue(1)
 
         self.seed_spin = QSpinBox()
         self.seed_spin.setRange(0, 999_999)
@@ -111,7 +111,7 @@ class OrbitalControlPanel(QWidget):
         layout.addWidget(rotation_row)
 
         zoom_row, self.zoom_slider, self.zoom_value = self._build_slider(
-            "Zoom", 20, 200, 100, "1.00x"
+            "Zoom", 20, 200, 145, "1.45x"
         )
         self.zoom_slider.valueChanged.connect(
             lambda value: self.zoom_value.setText(f"{value / 100:.2f}x")
