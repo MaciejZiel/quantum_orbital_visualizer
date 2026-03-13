@@ -12,6 +12,12 @@ from .sampling import CloudData
 from .sampling import generate_orbital_cloud
 
 
+def _is_runtime_window_error(error: Exception) -> bool:
+    name = type(error).__name__
+    message = str(error)
+    return name in {"NoSuchDisplayException", "NoSuchConfigException"} or "Cannot connect" in message
+
+
 def build_startup_cloud() -> tuple[OrbitCamera, CloudData]:
     preset = PRESETS[1]
     camera = OrbitCamera.from_settings(DEFAULT_CONFIG.camera)
@@ -340,5 +346,12 @@ def main(argv: list[str] | None = None) -> int:
         from .benchmarks import run_sampling_benchmark
 
         return run_sampling_benchmark()
-    run_window()
+    try:
+        run_window()
+    except Exception as error:
+        if _is_runtime_window_error(error):
+            print("Failed to start the OpenGL window in the current environment.")
+            print("Use --benchmark on headless machines or run the app on a desktop session.")
+            return 1
+        raise
     return 0
