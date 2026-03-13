@@ -10,6 +10,7 @@ from PySide6.QtGui import QMouseEvent, QSurfaceFormat, QWheelEvent
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from .orbital_parameters import OrbitalParameters
+from .orbital_sampler import sample_orbital_cloud
 
 
 def configure_surface_format() -> None:
@@ -20,64 +21,6 @@ def configure_surface_format() -> None:
     surface_format.setDepthBufferSize(24)
     surface_format.setSamples(4)
     QSurfaceFormat.setDefaultFormat(surface_format)
-
-
-def generate_synthetic_cloud(parameters: OrbitalParameters) -> np.ndarray:
-    rng = np.random.default_rng(parameters.seed)
-    point_count = parameters.particle_count
-
-    core_count = point_count // 4
-    shell_count = point_count // 3
-    lobe_count = point_count - core_count - shell_count
-    upper_lobe_count = lobe_count // 2
-    lower_lobe_count = lobe_count - upper_lobe_count
-
-    core = rng.normal(loc=0.0, scale=0.18, size=(core_count, 3))
-
-    shell_dirs = rng.normal(size=(shell_count, 3))
-    shell_dirs /= np.linalg.norm(shell_dirs, axis=1, keepdims=True)
-    shell_radius = np.clip(rng.normal(loc=0.92, scale=0.14, size=(shell_count, 1)), 0.4, 1.35)
-    shell = shell_dirs * shell_radius + rng.normal(loc=0.0, scale=0.05, size=(shell_count, 3))
-
-    upper_lobe = rng.normal(
-        loc=(0.0, 0.0, 0.62),
-        scale=(0.22, 0.22, 0.36),
-        size=(upper_lobe_count, 3),
-    )
-    lower_lobe = rng.normal(
-        loc=(0.0, 0.0, -0.62),
-        scale=(0.22, 0.22, 0.36),
-        size=(lower_lobe_count, 3),
-    )
-
-    positions = np.vstack((core, shell, upper_lobe, lower_lobe)).astype("f4")
-    radius = np.linalg.norm(positions, axis=1)
-
-    central_glow = np.exp(-2.7 * radius**2)
-    shell_glow = np.clip(1.0 - np.abs(radius - 0.9) * 2.6, 0.0, 1.0)
-    lobe_glow = np.clip(np.abs(positions[:, 2]) * 1.15, 0.0, 1.0)
-
-    purple = np.array([0.58, 0.18, 0.96], dtype="f4")
-    magenta = np.array([0.88, 0.30, 0.98], dtype="f4")
-    orange = np.array([1.00, 0.44, 0.18], dtype="f4")
-    white = np.array([1.00, 0.97, 0.95], dtype="f4")
-
-    shell_mix = shell_glow[:, None]
-    center_mix = central_glow[:, None]
-    lobe_mix = lobe_glow[:, None] * 0.35
-
-    colors = (
-        purple * (1.0 - shell_mix)
-        + magenta * (shell_mix * 0.55)
-        + orange * (shell_mix * 0.65 + lobe_mix * 0.35)
-        + white * center_mix
-    )
-    colors = np.clip(colors, 0.0, 1.0)
-
-    point_weight = np.clip(1.2 + central_glow * 3.2 + shell_glow * 1.4 + lobe_glow * 0.7, 1.2, 5.5)
-    return np.column_stack((positions, colors, point_weight)).astype("f4")
-
-
 def _perspective_matrix(width: int, height: int) -> np.ndarray:
     aspect_ratio = max(width, 1) / max(height, 1)
     fov = math.radians(50.0)
@@ -352,7 +295,7 @@ class OrbitalRendererWidget(QOpenGLWidget):
         if not self._ctx or not self._program:
             return
 
-        cloud = generate_synthetic_cloud(self._parameters)
+        cloud = sample_orbital_cloud(self._parameters)
         self._vbo = self._ctx.buffer(cloud.tobytes())
         self._vao = self._ctx.vertex_array(
             self._program,

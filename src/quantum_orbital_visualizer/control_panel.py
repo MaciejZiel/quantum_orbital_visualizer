@@ -62,6 +62,7 @@ class OrbitalControlPanel(QWidget):
 
         self.preset_combo = QComboBox()
         self.preset_combo.addItems(PRESET_STATES)
+        self.preset_combo.setCurrentText("Hydrogen 2p")
 
         self.n_spin = QSpinBox()
         self.n_spin.setRange(1, 7)
