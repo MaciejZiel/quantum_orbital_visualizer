@@ -9,6 +9,8 @@ from PySide6.QtCore import QPointF, QTimer, Qt, Signal
 from PySide6.QtGui import QMouseEvent, QSurfaceFormat, QWheelEvent
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
+from .orbital_parameters import OrbitalParameters
+
 
 def configure_surface_format() -> None:
     surface_format = QSurfaceFormat()
@@ -20,8 +22,9 @@ def configure_surface_format() -> None:
     QSurfaceFormat.setDefaultFormat(surface_format)
 
 
-def generate_synthetic_cloud(point_count: int = 140_000, seed: int = 7) -> np.ndarray:
-    rng = np.random.default_rng(seed)
+def generate_synthetic_cloud(parameters: OrbitalParameters) -> np.ndarray:
+    rng = np.random.default_rng(parameters.seed)
+    point_count = parameters.particle_count
 
     core_count = point_count // 4
     shell_count = point_count // 3
@@ -144,11 +147,15 @@ class OrbitalRendererWidget(QOpenGLWidget):
 
         self._ctx: moderngl.Context | None = None
         self._program: moderngl.Program | None = None
+        self._vbo: moderngl.Buffer | None = None
         self._vao: moderngl.VertexArray | None = None
 
         self._projection = _perspective_matrix(self.width(), self.height())
         self._view = _translation_matrix(0.0, 0.0, -4.2)
         self._model = np.identity(4, dtype="f4")
+        self._parameters = OrbitalParameters()
+        self._glow_strength = self._parameters.glow
+        self._contrast = self._parameters.contrast
 
         self._yaw = math.radians(28.0)
         self._pitch = math.radians(-18.0)
@@ -201,6 +208,9 @@ class OrbitalRendererWidget(QOpenGLWidget):
             fragment_shader="""
                 #version 330
 
+                uniform float u_glow_strength;
+                uniform float u_contrast;
+
                 in vec3 v_color;
                 in float v_weight;
 
@@ -210,21 +220,16 @@ class OrbitalRendererWidget(QOpenGLWidget):
                     vec2 centered = gl_PointCoord - vec2(0.5);
                     float distance_to_center = dot(centered, centered);
                     float glow = smoothstep(0.32, 0.01, distance_to_center);
-                    float alpha = glow * min(1.0, 0.16 + v_weight * 0.08);
-                    vec3 color = v_color * (0.85 + glow * 0.6);
+                    float alpha = pow(glow, mix(1.4, 0.75, u_glow_strength));
+                    alpha *= min(1.0, 0.16 + v_weight * 0.08);
+                    vec3 color = v_color * (0.85 + glow * mix(0.35, 1.1, u_glow_strength));
+                    color = pow(color, vec3(mix(1.2, 0.78, u_contrast)));
                     fragColor = vec4(color, alpha);
                 }
             """,
         )
 
-        cloud = generate_synthetic_cloud()
-        buffer = self._ctx.buffer(cloud.tobytes())
-        self._vao = self._ctx.vertex_array(
-            self._program,
-            [
-                (buffer, "3f 3f 1f", "in_position", "in_color", "in_weight"),
-            ],
-        )
+        self._upload_cloud()
 
     def paintGL(self) -> None:
         if not self._ctx or not self._program or not self._vao:
@@ -235,6 +240,8 @@ class OrbitalRendererWidget(QOpenGLWidget):
         self._program["u_projection"].write(self._projection.T.tobytes())
         self._program["u_view"].write(self._view.T.tobytes())
         self._program["u_model"].write(self._model.T.tobytes())
+        self._program["u_glow_strength"].value = self._glow_strength
+        self._program["u_contrast"].value = self._contrast
         self._program["u_point_scale"].value = 28.0
         self._vao.render(mode=moderngl.POINTS)
 
@@ -307,6 +314,25 @@ class OrbitalRendererWidget(QOpenGLWidget):
         self.zoom_changed.emit(clamped_zoom)
         self.update()
 
+    def apply_parameters(self, parameters: OrbitalParameters) -> None:
+        should_regenerate_cloud = (
+            parameters.seed != self._parameters.seed
+            or parameters.particle_count != self._parameters.particle_count
+            or parameters.n != self._parameters.n
+            or parameters.l != self._parameters.l
+            or parameters.m != self._parameters.m
+            or parameters.preset != self._parameters.preset
+        )
+
+        self._parameters = parameters
+        self._glow_strength = parameters.glow
+        self._contrast = parameters.contrast
+
+        if should_regenerate_cloud and self._ctx and self._program:
+            self._upload_cloud()
+
+        self.update()
+
     def _advance_animation(self) -> None:
         current_time = time.perf_counter()
         delta_time = min(current_time - self._last_frame_time, 0.05)
@@ -321,3 +347,16 @@ class OrbitalRendererWidget(QOpenGLWidget):
     def _rebuild_matrices(self) -> None:
         self._model = _model_matrix(self._yaw, self._pitch, self._pan_x, self._pan_y)
         self._view = _translation_matrix(0.0, 0.0, -self._distance)
+
+    def _upload_cloud(self) -> None:
+        if not self._ctx or not self._program:
+            return
+
+        cloud = generate_synthetic_cloud(self._parameters)
+        self._vbo = self._ctx.buffer(cloud.tobytes())
+        self._vao = self._ctx.vertex_array(
+            self._program,
+            [
+                (self._vbo, "3f 3f 1f", "in_position", "in_color", "in_weight"),
+            ],
+        )

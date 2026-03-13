@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+import random
+
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -16,8 +18,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .orbital_parameters import OrbitalParameters, PRESET_STATES
+
 
 class OrbitalControlPanel(QWidget):
+    parameters_changed = Signal(object)
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("controlPanel")
@@ -46,6 +52,8 @@ class OrbitalControlPanel(QWidget):
         root.addWidget(self._build_footer())
 
         self._sync_quantum_bounds(self.n_spin.value())
+        self._connect_parameter_controls()
+        self.randomize_button.clicked.connect(self._randomize_seed)
 
     def _build_quantum_group(self) -> QGroupBox:
         group = QGroupBox("Quantum State")
@@ -53,14 +61,7 @@ class OrbitalControlPanel(QWidget):
         layout.setSpacing(12)
 
         self.preset_combo = QComboBox()
-        self.preset_combo.addItems(
-            [
-                "Hydrogen 1s",
-                "Hydrogen 2p",
-                "Hydrogen 3d",
-                "Neon-style Glow",
-            ]
-        )
+        self.preset_combo.addItems(PRESET_STATES)
 
         self.n_spin = QSpinBox()
         self.n_spin.setRange(1, 7)
@@ -76,10 +77,15 @@ class OrbitalControlPanel(QWidget):
         self.m_spin.setRange(-1, 1)
         self.m_spin.setValue(0)
 
+        self.seed_spin = QSpinBox()
+        self.seed_spin.setRange(0, 999_999)
+        self.seed_spin.setValue(7)
+
         layout.addRow("Preset", self.preset_combo)
         layout.addRow("n", self.n_spin)
         layout.addRow("l", self.l_spin)
         layout.addRow("m", self.m_spin)
+        layout.addRow("Seed", self.seed_spin)
         return group
 
     def _build_motion_group(self) -> QGroupBox:
@@ -190,6 +196,53 @@ class OrbitalControlPanel(QWidget):
         layout.addWidget(slider, 1)
         layout.addWidget(value_label, 0)
         return container, slider, value_label
+
+    def current_parameters(self) -> OrbitalParameters:
+        return OrbitalParameters(
+            preset=self.preset_combo.currentText(),
+            n=self.n_spin.value(),
+            l=self.l_spin.value(),
+            m=self.m_spin.value(),
+            seed=self.seed_spin.value(),
+            particle_count=self.particle_slider.value() * 1_000,
+            glow=self.glow_slider.value() / 100.0,
+            contrast=self.contrast_slider.value() / 100.0,
+        )
+
+    def _connect_parameter_controls(self) -> None:
+        self.preset_combo.currentTextChanged.connect(self._apply_preset)
+
+        parameter_widgets = [
+            self.n_spin,
+            self.l_spin,
+            self.m_spin,
+            self.seed_spin,
+            self.particle_slider,
+            self.glow_slider,
+            self.contrast_slider,
+        ]
+        for widget in parameter_widgets:
+            widget.valueChanged.connect(self._emit_parameters_changed)
+
+    def _apply_preset(self, preset_name: str) -> None:
+        n, l, m = PRESET_STATES[preset_name]
+        blockers = [
+            QSignalBlocker(self.n_spin),
+            QSignalBlocker(self.l_spin),
+            QSignalBlocker(self.m_spin),
+        ]
+        self.n_spin.setValue(n)
+        self.l_spin.setValue(l)
+        self.m_spin.setValue(m)
+        del blockers
+        self._sync_quantum_bounds(self.n_spin.value())
+        self._emit_parameters_changed()
+
+    def _emit_parameters_changed(self) -> None:
+        self.parameters_changed.emit(self.current_parameters())
+
+    def _randomize_seed(self) -> None:
+        self.seed_spin.setValue(random.randint(0, 999_999))
 
     def _sync_quantum_bounds(self, n: int) -> None:
         self.l_spin.setMaximum(max(0, n - 1))

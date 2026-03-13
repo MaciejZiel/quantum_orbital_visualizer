@@ -28,6 +28,7 @@ class MainWindow(QMainWindow):
         self._bind_controls()
 
     def _bind_controls(self) -> None:
+        self.control_panel.parameters_changed.connect(self.viewport.apply_parameters)
         self.control_panel.auto_rotate_checkbox.toggled.connect(self.viewport.set_auto_rotate)
         self.control_panel.rotation_slider.valueChanged.connect(self.viewport.set_rotation_speed)
         self.control_panel.zoom_slider.valueChanged.connect(
@@ -35,6 +36,7 @@ class MainWindow(QMainWindow):
         )
         self.control_panel.reset_button.clicked.connect(self.viewport.reset_camera)
         self.viewport.zoom_changed.connect(self._sync_zoom_slider)
+        self.viewport.apply_parameters(self.control_panel.current_parameters())
         self.viewport.set_auto_rotate(self.control_panel.auto_rotate_checkbox.isChecked())
         self.viewport.set_rotation_speed(self.control_panel.rotation_slider.value())
         self.viewport.set_zoom_multiplier(self.control_panel.zoom_slider.value() / 100.0)
