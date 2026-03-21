@@ -38,7 +38,7 @@ class OrbitalControlPanel(QWidget):
         title.setObjectName("panelTitle")
 
         subtitle = QLabel(
-            "Kontroluj stan kwantowy, ruch i wyglad chmury bez przechodzenia do osobnych okien."
+            "Adjust the quantum state, motion, and cloud styling without leaving the main view."
         )
         subtitle.setWordWrap(True)
         subtitle.setObjectName("panelSubtitle")
