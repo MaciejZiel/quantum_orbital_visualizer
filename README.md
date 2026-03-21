@@ -76,7 +76,3 @@ run_qov.py              Qt bootstrap launcher for desktop platform probing
 - The orbital cloud is sampled numerically from radial, polar, and azimuthal distributions.
 - The OpenGL renderer uses point sprites with additive blending for the glow effect.
 - A software rasterization path keeps the project usable on systems where a GL context cannot be created.
-
-## Recommended Next Polish Step
-
-Because this is a visual project, the biggest missing piece is a screenshot or short GIF near the top of this README. A single good demo image will improve the repository more than another paragraph of text.
