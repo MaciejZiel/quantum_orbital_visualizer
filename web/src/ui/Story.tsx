@@ -32,7 +32,7 @@ export const STORY: StoryStep[] = [
   },
   {
     title: "A probability cloud",
-    text: "Mark a few million looks and a shape appears. It is |ψ|², the chance of finding the electron at each place.",
+    text: "Mark hundreds of thousands of looks and a shape appears. It is |ψ|², the chance of finding the electron at each place.",
     state: { mode: "orbital", orbital: P2, cut: "off", z: 1 },
     reveal: "all",
   },
