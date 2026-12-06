@@ -17,10 +17,11 @@ export const BYTES_PER_POINT = 20;
 
 /** What the shader needs to colour and thin one cloud. */
 export interface CloudLook {
+  /** Shown amplitudes a, b. */
   amplitudes: [number, number];
+  /** Amplitudes the cloud was sampled with; b = 0 for a single state. */
+  sampled: [number, number];
   reference: number;
-  /** 2 for a superposition (rejection against twice the mixture), 1 for a single state. */
-  proposal: number;
   /** Relative phase dE * t. */
   phase: number;
   /** Per-sprite brightness that puts the densest part of the cloud near white. */
@@ -55,7 +56,7 @@ export interface Frame {
 /** Desktop clear colour #0b0c0e, linear for the composite's screen blend. */
 const BACKGROUND = [0.043, 0.047, 0.055];
 
-function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string): WebGLProgram {
+export function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string): WebGLProgram {
   const program = gl.createProgram()!;
   for (const [type, source] of [
     [gl.VERTEX_SHADER, vertex],
@@ -83,9 +84,9 @@ interface Target {
   height: number;
 }
 
-type Uniforms = Record<string, WebGLUniformLocation | null>;
+export type Uniforms = Record<string, WebGLUniformLocation | null>;
 
-function locations(gl: WebGL2RenderingContext, program: WebGLProgram, names: string[]): Uniforms {
+export function locations(gl: WebGL2RenderingContext, program: WebGLProgram, names: string[]): Uniforms {
   return Object.fromEntries(names.map((name) => [name, gl.getUniformLocation(program, name)]));
 }
 
@@ -142,7 +143,7 @@ export class OrbitalRenderer {
       "uSlab",
       "uAmp",
       "uRef",
-      "uProposal",
+      "uSample",
       "uPhase",
       "uGain",
     ]);
@@ -154,6 +155,7 @@ export class OrbitalRenderer {
     this.blurUniforms = locations(gl, this.blur, ["uSource", "uStep"]);
     this.vao = gl.createVertexArray()!;
     this.emptyVao = gl.createVertexArray()!;
+
   }
 
   createCloudBuffer(capacity: number): WebGLBuffer {
@@ -239,7 +241,7 @@ export class OrbitalRenderer {
       const looks = [previous.look, draw.look];
       gl.uniform2fv(u.uAmp, looks.flatMap((look) => look.amplitudes));
       gl.uniform1fv(u.uRef, looks.map((look) => look.reference));
-      gl.uniform1fv(u.uProposal, looks.map((look) => look.proposal));
+      gl.uniform2fv(u.uSample, looks.flatMap((look) => look.sampled));
       gl.uniform1fv(u.uPhase, looks.map((look) => look.phase));
       gl.uniform1fv(u.uGain, looks.map((look) => look.gain));
       gl.uniform1f(u.uMorph, draw.previous ? draw.morph : 1);

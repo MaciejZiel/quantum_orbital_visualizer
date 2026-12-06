@@ -3,17 +3,52 @@
 // never per frame.
 
 import { energyGap } from "../physics/dynamics";
-import { radialExtent } from "../physics/orbital";
+import { type QuantumState, radialExtent, realSphericalHarmonic, wavefunctionFactors } from "../physics/orbital";
 import type { CloudSpec } from "../physics/sampler";
 import { SamplerPool } from "../sampling/pool";
 import type { BatchResult } from "../sampling/protocol";
 import { FIELD_OF_VIEW, OrbitCamera, START_PITCH, START_YAW, START_ZOOM } from "./camera";
-import { type CloudLook, OrbitalRenderer } from "./renderer";
+import { type Inset, InsetRenderer, type Rect, type StateUniforms } from "./insets";
+import { type CloudLook, OrbitalRenderer, RendererUnavailable } from "./renderer";
+
+export interface InsetElements {
+  /** One glyph per state of the current cloud, in order. */
+  glyphs: (HTMLElement | null)[];
+  slice: HTMLElement | null;
+  /** Transparent full-viewport canvas above the panels that the insets are drawn on. */
+  layer: HTMLCanvasElement | null;
+}
+
+const glyphCache = new Map<string, { uniforms: StateUniforms; maxY: number }>();
+
+function glyphData(state: QuantumState, z: number) {
+  const key = `${state.n},${state.l},${state.m}`;
+  let data = glyphCache.get(key);
+  if (!data) {
+    let maxY = 0;
+    for (let i = 0; i <= 64; i++) {
+      const cosTheta = Math.cos((Math.PI * i) / 64);
+      for (let j = 0; j < 128; j++) {
+        maxY = Math.max(maxY, Math.abs(realSphericalHarmonic(state.l, state.m, cosTheta, (2 * Math.PI * j) / 128)));
+      }
+    }
+    data = { uniforms: stateUniforms(state, z), maxY };
+    glyphCache.set(key, data);
+  }
+  return data;
+}
+
+function stateUniforms(state: QuantumState, z: number): StateUniforms {
+  const f = wavefunctionFactors(state.n, state.l, state.m, z);
+  return { radialNorm: f.radialNorm, angularNorm: f.angularNorm, rhoPerR: f.rhoPerR, l: state.l, m: state.m, k: f.k };
+}
 
 export type CutMode = "off" | "facing" | "xy" | "xz" | "yz";
 
 export interface Scene {
   spec: CloudSpec;
+  /** Shown weight |a|^2 of the first state in a superposition (ignored for one state). */
+  weight: number;
   seed: number;
   points: number;
   cut: CutMode;
@@ -44,6 +79,9 @@ export interface ViewerStatus {
   histogram: { counts: Float64Array; max: number; total: number; key: string } | null;
   /** Camera rotation (column-major 4x4) for the views that follow it. */
   rotation: Float32Array;
+  /** Shown weight of the first state; differs from the scene's while a photon is emitted. */
+  weight: number;
+  emitting: boolean;
 }
 
 interface Cloud {
@@ -76,6 +114,9 @@ const BEAT_SECONDS = 5;
 const MORPH_MS = 900;
 const FADE_MS = 450;
 const AUTO_ROTATE_SPEED = (34 * 1.25 * Math.PI) / 180;
+// Decay time of an emission on screen, and when to call it done (e^-5 = 0.7% left).
+const EMISSION_TAU_SECONDS = 2.2;
+const EMISSION_SECONDS = EMISSION_TAU_SECONDS * 5;
 
 export function sceneKey(scene: Pick<Scene, "spec" | "seed" | "points">): string {
   return JSON.stringify([scene.spec, scene.seed, scene.points]);
@@ -103,6 +144,10 @@ export class Viewer {
   private transition: { kind: "morph" | "fade"; started: number } | null = null;
   private sampling: SamplingStatus | null = null;
   private phase = 0;
+  private weight = 1;
+  private emission: { from: number; to: number; started: number } | null = null;
+  /** Called when an emission finishes, with the weight it ended on. */
+  onEmissionEnd: ((weight: number) => void) | null = null;
   private frameRequest = 0;
   private lastFrame = 0;
   private frameTimes: number[] = [];
@@ -115,7 +160,16 @@ export class Viewer {
   private cameraTween: { from: number[]; started: number } | null = null;
   private disposed = false;
   private readonly resizeObserver: ResizeObserver;
+  private insets: InsetElements = { glyphs: [], slice: null, layer: null };
+  private insetRenderer: InsetRenderer | null = null;
+  private readonly insetObserver = new ResizeObserver(() => this.requestFrame());
   private readonly detach: () => void;
+  /** Insets follow their DOM boxes while panels scroll or slide. */
+  private layoutUntil = 0;
+  private readonly onLayoutMotion = (event: Event) => {
+    this.layoutUntil = performance.now() + (event.type === "scroll" ? 0 : 700);
+    this.requestFrame();
+  };
 
   constructor(canvas: HTMLCanvasElement, onStatus: (status: ViewerStatus) => void) {
     this.canvas = canvas;
@@ -126,10 +180,41 @@ export class Viewer {
     this.resizeObserver.observe(canvas);
     this.resize();
     this.detach = this.attachInput();
+    for (const type of ["scroll", "transitionrun"]) {
+      document.addEventListener(type, this.onLayoutMotion, { capture: true, passive: true });
+    }
   }
 
   get workers(): number {
     return this.pool.size;
+  }
+
+  /** Relative phase dE t of the superposition, read by the radial plot every frame. */
+  get relativePhase(): number {
+    return this.phase;
+  }
+
+  get shownWeight(): number {
+    return this.weight;
+  }
+
+  setInsets(elements: InsetElements): void {
+    this.insetObserver.disconnect();
+    if (elements.layer !== this.insets.layer) {
+      this.insetRenderer?.dispose();
+      this.insetRenderer = null;
+      if (elements.layer) {
+        try {
+          this.insetRenderer = new InsetRenderer(elements.layer);
+        } catch (error) {
+          // The figures are a bonus; the cloud still draws without them.
+          if (!(error instanceof RendererUnavailable)) throw error;
+        }
+      }
+    }
+    this.insets = elements;
+    for (const element of [...elements.glyphs, elements.slice]) if (element) this.insetObserver.observe(element);
+    this.requestFrame();
   }
 
   setScene(scene: Scene): void {
@@ -138,6 +223,10 @@ export class Viewer {
     const key = sceneKey(scene);
     const pending = this.incoming?.key ?? this.current?.key;
     if (key !== pending) this.sample(scene, key);
+    if (!before || before.weight !== scene.weight || before.spec !== scene.spec) {
+      this.emission = null;
+      this.weight = scene.weight;
+    }
     if (before && before.reducedMotion !== scene.reducedMotion && scene.reducedMotion) this.velocity = { yaw: 0, pitch: 0 };
     this.requestFrame();
   }
@@ -150,6 +239,18 @@ export class Viewer {
       this.cameraTween = { from: [c.yaw, c.pitch, c.panX, c.panY, c.zoom], started: performance.now() };
     }
     this.velocity = { yaw: 0, pitch: 0 };
+    this.requestFrame();
+  }
+
+  /**
+   * Spontaneous emission, shortened: the upper state's weight decays as e^(-t / tau) while
+   * the superposition beats, so the cloud sloshes at the photon's frequency and settles in
+   * the lower state. `upperFirst` says whether the first state is the upper one.
+   */
+  emit(upperFirst: boolean): void {
+    const to = upperFirst ? 0 : 1;
+    this.emission = { from: upperFirst ? 1 : 0, to, started: performance.now() };
+    this.weight = this.emission.from;
     this.requestFrame();
   }
 
@@ -166,6 +267,9 @@ export class Viewer {
     this.disposed = true;
     cancelAnimationFrame(this.frameRequest);
     this.resizeObserver.disconnect();
+    this.insetObserver.disconnect();
+    this.insetRenderer?.dispose();
+    for (const type of ["scroll", "transitionrun"]) document.removeEventListener(type, this.onLayoutMotion, { capture: true });
     this.detach();
     this.pool.dispose();
     for (const cloud of [this.current, this.previous, this.incoming]) if (cloud) this.renderer.deleteBuffer(cloud.buffer);
@@ -273,7 +377,13 @@ export class Viewer {
     const evolving = scene.playing && this.current !== null && this.current.gap > 0;
     const coasting = Math.abs(this.velocity.yaw) + Math.abs(this.velocity.pitch) > 1e-4;
     return (
-      (scene.autoRotate && !this.dragging) || evolving || coasting || this.transition !== null || this.cameraTween !== null
+      (scene.autoRotate && !this.dragging) ||
+      evolving ||
+      coasting ||
+      this.transition !== null ||
+      this.cameraTween !== null ||
+      this.emission !== null ||
+      performance.now() < this.layoutUntil
     );
   }
 
@@ -330,7 +440,20 @@ export class Viewer {
       this.velocity.yaw *= decay;
       this.velocity.pitch *= decay;
     }
-    if (scene.playing && this.current && this.current.gap > 0) this.phase += ((2 * Math.PI) / BEAT_SECONDS) * dt;
+    const beating = this.current !== null && this.current.gap > 0;
+    if (beating && (scene.playing || this.emission)) this.phase += ((2 * Math.PI) / BEAT_SECONDS) * dt;
+    if (this.emission) {
+      const seconds = (now - this.emission.started) / 1000;
+      const upper = Math.exp(-seconds / EMISSION_TAU_SECONDS);
+      const { from, to } = this.emission;
+      this.weight = to + (from - to) * upper;
+      if (seconds >= EMISSION_SECONDS) {
+        this.weight = to;
+        this.emission = null;
+        this.onEmissionEnd?.(to);
+        this.emitStatus(true);
+      }
+    }
 
     if (this.transition) {
       const length = this.transition.kind === "morph" ? MORPH_MS : FADE_MS;
@@ -343,17 +466,20 @@ export class Viewer {
   }
 
   private look(cloud: Cloud, visibleCount: number, pointScale: number): CloudLook {
-    const [a, b] = cloud.spec.amplitudes;
-    const proposal = a > 0 && b > 0 ? 2 : 1;
+    const sampled = cloud.spec.amplitudes;
+    const mixed = sampled[1] > 0;
+    const shown: [number, number] = mixed ? [Math.sqrt(this.weight), Math.sqrt(1 - this.weight)] : [1, 0];
+    // About half the sampled points of a superposition are shown at any time.
+    const proposal = mixed ? 2 : 1;
     // Same exposure rule as the desktop renderer: a scene unit spans (height / 2) * f / d
     // pixels and a sprite pointScale / d, so depth cancels.
     const focal = 1 / Math.tan(FIELD_OF_VIEW / 2);
     const spriteArea = (pointScale / ((this.cssHeight / 2) * focal)) ** 2 * SPRITE_COVERAGE;
     const peak = cloud.peakPerPoint * Math.max(visibleCount / proposal, 1);
     return {
-      amplitudes: [a, b],
+      amplitudes: shown,
+      sampled: [sampled[0], sampled[1]],
       reference: cloud.reference,
-      proposal,
       phase: this.phase,
       gain: Math.min(1, PEAK_EXPOSURE / (peak * spriteArea)),
     };
@@ -407,6 +533,77 @@ export class Viewer {
       bloom: 0.22,
       draws,
     });
+    const layer = this.insets.layer;
+    if (this.insetRenderer && layer) {
+      this.insetRenderer.resize(Math.round(layer.clientWidth * this.dpr), Math.round(layer.clientHeight * this.dpr));
+      this.insetRenderer.render(this.insetList(scene, rotation, lookCurrent, layer));
+    }
+  }
+
+  /** The element's box in drawing-buffer pixels, and the part of it its scroll container shows. */
+  private rectOf(element: HTMLElement | null, layer: HTMLCanvasElement): { rect: Rect; clip: Rect } | null {
+    if (!element) return null;
+    // Inside the border, which the page draws.
+    const outer = element.getBoundingClientRect();
+    const scale = element.offsetWidth > 0 ? outer.width / element.offsetWidth : 1;
+    const left = outer.left + element.clientLeft * scale;
+    const top0 = outer.top + element.clientTop * scale;
+    const box = { left, top: top0, width: element.clientWidth * scale, height: element.clientHeight * scale, bottom: top0 + element.clientHeight * scale };
+    if (box.width < 4 || box.height < 4) return null;
+    const scroller = element.closest<HTMLElement>("[data-inset-clip]")?.getBoundingClientRect();
+    const top = Math.max(box.top, scroller?.top ?? 0, 0);
+    const bottom = Math.min(box.bottom, scroller?.bottom ?? Infinity, this.cssHeight);
+    if (bottom - top < 1) return null;
+    const canvasBox = layer.getBoundingClientRect();
+    const toBuffer = (left: number, b: number, width: number, height: number): Rect => [
+      (left - canvasBox.left) * this.dpr,
+      (canvasBox.bottom - b) * this.dpr,
+      width * this.dpr,
+      height * this.dpr,
+    ];
+    return {
+      rect: toBuffer(box.left, box.bottom, box.width, box.height),
+      clip: toBuffer(box.left, bottom, box.width, bottom - top),
+    };
+  }
+
+  private insetList(scene: Scene, rotation: Float32Array, look: CloudLook, layer: HTMLCanvasElement): Inset[] {
+    const cloud = this.current!;
+    const { states, z } = cloud.spec;
+    const insets: Inset[] = [];
+    states.forEach((state, i) => {
+      const box = this.rectOf(this.insets.glyphs[i] ?? null, layer);
+      if (!box) return;
+      const data = glyphData(state, z);
+      insets.push({ kind: "glyph", ...box, state: data.uniforms, maxY: data.maxY, rotation });
+    });
+    const sliceBox = this.rectOf(this.insets.slice, layer);
+    if (sliceBox) {
+      const sliceRect = sliceBox.rect;
+      const extent = Math.max(...states.map((s) => radialExtent(s.n, s.l, z))) * 1.05;
+      const aspect = sliceRect[2] / sliceRect[3];
+      let u: [number, number, number] = [1, 0, 0];
+      let v: [number, number, number] = [0, 0, 1];
+      if (scene.cut === "xy") v = [0, 1, 0];
+      else if (scene.cut === "yz") u = [0, 1, 0];
+      else if (scene.cut === "facing") {
+        u = [rotation[0], rotation[4], rotation[8]];
+        v = [rotation[1], rotation[5], rotation[9]];
+      }
+      const su = extent * Math.max(aspect, 1);
+      const sv = extent * Math.max(1 / aspect, 1);
+      insets.push({
+        kind: "slice",
+        ...sliceBox,
+        states: states.map((state) => stateUniforms(state, z)),
+        amplitudes: look.amplitudes,
+        phase: this.phase,
+        reference: cloud.reference,
+        u: [u[0] * su, u[1] * su, u[2] * su],
+        v: [v[0] * sv, v[1] * sv, v[2] * sv],
+      });
+    }
+    return insets;
   }
 
   private emitStatus(force: boolean): void {
@@ -431,6 +628,8 @@ export class Viewer {
         ? { counts: shown.histogram, max: shown.histogramMax, total: shown.filled, key: shown.key }
         : null,
       rotation: this.camera.rotationMatrix(),
+      weight: this.weight,
+      emitting: this.emission !== null,
     });
   }
 

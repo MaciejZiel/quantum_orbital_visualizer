@@ -141,9 +141,9 @@ uniform vec4 uCut;         // plane: normal (scene axes), offset
 uniform float uSlab;
 
 // Per cloud: [0] previous, [1] current.
-uniform vec2 uAmp[2];
+uniform vec2 uAmp[2];      // shown amplitudes a, b
+uniform vec2 uSample[2];   // amplitudes the cloud was sampled with (b = 0: single state)
 uniform float uRef[2];
-uniform float uProposal[2];
 uniform float uPhase[2];
 uniform float uGain[2];
 
@@ -156,10 +156,13 @@ vec3 shade(vec2 psiPair, int i, float u, out float visible) {
   float re = uAmp[i].x * psiPair.x + uAmp[i].y * psiPair.y * cos(uPhase[i]);
   float im = -uAmp[i].y * psiPair.y * sin(uPhase[i]);
   visible = 1.0;
-  if (uProposal[i] > 1.5) {
-    float mixture = uAmp[i].x * uAmp[i].x * psiPair.x * psiPair.x
-                  + uAmp[i].y * uAmp[i].y * psiPair.y * psiPair.y;
-    float w = mixture > 0.0 ? (re * re + im * im) / (uProposal[i] * mixture) : 0.0;
+  if (uSample[i].y > 0.0) {
+    // Same bound as acceptance() in physics/sampler.ts.
+    vec2 p = uSample[i] * uSample[i];
+    vec2 shown = uAmp[i] * uAmp[i];
+    float bound = 2.0 * max(p.x > 0.0 ? shown.x / p.x : 0.0, shown.y / p.y);
+    float mixture = p.x * psiPair.x * psiPair.x + p.y * psiPair.y * psiPair.y;
+    float w = mixture > 0.0 ? (re * re + im * im) / (bound * mixture) : 0.0;
     // Keep the point with probability w; the ramp makes points fade instead of pop.
     visible = clamp((w - u) / 0.06 + 0.5, 0.0, 1.0);
   }
@@ -283,6 +286,93 @@ void main() {
   uvec2 p = uvec2(gl_FragCoord.xy);
   float noise = hash01(p.x * 1973u + p.y * 9277u) - 0.5;
   outColor = vec4(color + noise / 255.0, 1.0);
+}
+`;
+
+const STATE_UNIFORM = /* glsl */ `
+uniform State uState[2];
+`;
+
+/**
+ * The angular part as a surface: radius |Y_lm| in each direction, orange where Y > 0 and blue
+ * where Y < 0, the textbook picture of an orbital's shape. Turns with the main camera.
+ */
+export const GLYPH_VERTEX = /* glsl */ `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec3 aDir;
+${PSI}
+${STATE_UNIFORM}
+uniform mat4 uRotation;
+uniform float uMaxY;
+uniform float uAspect;
+out vec3 vView;
+out float vSign;
+void main() {
+  float y = angularPart(uState[0], aDir);
+  vSign = y;
+  vec3 p = aDir * abs(y) / uMaxY;
+  vec4 view = uRotation * vec4(p, 1.0);
+  vView = view.xyz;
+  // Gentle perspective: a camera 4 radii away.
+  float w = 1.0 - view.z * 0.22;
+  gl_Position = vec4(view.x * 0.78 / uAspect, view.y * 0.78, -view.z * 0.5, w);
+}
+`;
+
+export const GLYPH_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vView;
+in float vSign;
+out vec4 outColor;
+void main() {
+  vec3 normal = normalize(cross(dFdx(vView), dFdy(vView)));
+  if (normal.z < 0.0) normal = -normal;
+  vec3 toLight = normalize(vec3(-0.35, 0.55, 0.76));
+  float diffuse = max(dot(normal, toLight), 0.0);
+  float rim = pow(1.0 - abs(normal.z), 2.0);
+  float specular = pow(max(dot(reflect(-toLight, normal), vec3(0.0, 0.0, 1.0)), 0.0), 24.0);
+  vec3 base = vSign >= 0.0 ? vec3(1.0, 0.70, 0.32) : vec3(0.42, 0.72, 1.0);
+  vec3 color = base * (0.32 + 0.78 * diffuse) + base * rim * 0.25 + vec3(specular * 0.35);
+  outColor = vec4(min(color, 1.0), 1.0);
+}
+`;
+
+/**
+ * psi on a plane through the nucleus: hue is the phase (as in the cloud), brightness is
+ * |psi|, and thin lines mark where the real part changes sign. For a single state those
+ * lines are the nodes, the psi = 0 surfaces cut by the plane.
+ */
+export const SLICE_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+precision highp int;
+${PSI}
+${STATE_UNIFORM}
+${PHASE_COLOR}
+uniform int uStates;
+uniform vec2 uAmp;
+uniform float uPhase;
+uniform float uRef;
+uniform vec3 uAxisU;
+uniform vec3 uAxisV;
+uniform vec2 uOrigin;
+uniform vec2 uSize;
+out vec4 outColor;
+void main() {
+  vec2 q = (gl_FragCoord.xy - uOrigin) / uSize * 2.0 - 1.0;
+  vec3 p = q.x * uAxisU + q.y * uAxisV;
+  float psi1 = psi(uState[0], p);
+  float psi2 = uStates > 1 ? psi(uState[1], p) : 0.0;
+  float re = uAmp.x * psi1 + uAmp.y * psi2 * cos(uPhase);
+  float im = -uAmp.y * psi2 * sin(uPhase);
+  float density = re * re + im * im;
+  // The plane through the nucleus is denser than the cloud's typical point, so normalise
+  // against a somewhat higher reference than the cloud's lightness.
+  vec3 color = toGamma(phaseColor(re, im, uRef)) * pow(clamp(density / (uRef * 1.6), 0.0, 1.0), 0.45);
+  float width = fwidth(re);
+  float node = 1.0 - smoothstep(0.25, 1.1, abs(re) / max(width, 1e-30));
+  color = mix(color, vec3(0.86, 0.85, 0.82), node * 0.5);
+  outColor = vec4(color, 1.0);
 }
 `;
 
