@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QMainWindow, QScrollArea, QWidget
 
 from .control_panel import OrbitalControlPanel
 from .viewport_widget import OrbitalViewport
@@ -21,7 +22,16 @@ class MainWindow(QMainWindow):
         self.control_panel = OrbitalControlPanel()
         self.viewport = OrbitalViewport()
 
-        layout.addWidget(self.control_panel)
+        # On short screens the panel scrolls instead of squashing its rows together.
+        panel_scroll = QScrollArea()
+        panel_scroll.setObjectName("panelScroll")
+        panel_scroll.setWidget(self.control_panel)
+        panel_scroll.setWidgetResizable(True)
+        panel_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        panel_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        panel_scroll.setFixedWidth(self.control_panel.maximumWidth() + 12)
+
+        layout.addWidget(panel_scroll)
         layout.addWidget(self.viewport, 1)
         self.setCentralWidget(root)
         self.setStyleSheet(_MAIN_WINDOW_STYLESHEET)
@@ -58,7 +68,7 @@ _MAIN_WINDOW_STYLESHEET = """
 QMainWindow {
     background: #040208;
 }
-QWidget#controlPanel {
+QScrollArea#panelScroll, QWidget#controlPanel {
     background: #0d0614;
     border-right: 1px solid #241130;
 }
@@ -161,6 +171,19 @@ QSlider::handle:horizontal {
     border-radius: 9px;
     background: #f9f2ff;
     border: 2px solid #c576ff;
+}
+QScrollBar:vertical {
+    background: #0d0614;
+    width: 10px;
+    margin: 0;
+}
+QScrollBar::handle:vertical {
+    background: #3a2350;
+    border-radius: 4px;
+    min-height: 32px;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0;
 }
 QWidget#viewport,
 QOpenGLWidget#viewportGL,
