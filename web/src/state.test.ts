@@ -39,6 +39,10 @@ describe("URL hash state", () => {
     expect(parseHash("p=2,1,0").mode).toBe("orbital");
   });
 
+  it("ignores keys with empty values", () => {
+    expect(parseHash("p=2,1,0+3,2,0&w=&seed=&z=&pts=")).toEqual({ ...DEFAULT_STATE, mode: "superposition" });
+  });
+
   it("snaps the point count to the nearest offered size", () => {
     expect(parseHash("pts=900000").points).toBe(1_000_000);
     expect(parseHash("pts=300000").points).toBe(250_000);

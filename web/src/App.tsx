@@ -114,7 +114,7 @@ export function App() {
   }, [state]);
 
   useEffect(() => {
-    const onHash = () => setState(parseHash(window.location.hash));
+    const onHash = () => setState(initialState());
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -171,7 +171,7 @@ export function App() {
     mode === "orbital"
       ? [
           `n = ${orbital.n}, l = ${orbital.l}, m = ${signed(orbital.m, 0)}`,
-          `⟨r⟩ = ${meanRadius(orbital.n, orbital.l, z)} a₀`,
+          `⟨r⟩ = ${Number(meanRadius(orbital.n, orbital.l, z).toFixed(2))} a₀`,
           `E = ${signed(energyHartree(orbital.n, z) * HARTREE_EV, 2)} eV`,
         ]
       : [
@@ -182,7 +182,9 @@ export function App() {
   const caption = (
     <p className="caption" id="figure-caption">
       <b>Fig. 1</b>{" "}
-      {sampling && !done ? (
+      {sampling?.error ? (
+        <>Sampling failed ({sampling.error}). Change the state or reload the page to try again.</>
+      ) : sampling && !done ? (
         <>
           Sampling <span className="num">{formatCount(sampling.filled)}</span> of{" "}
           <span className="num">{formatCount(sampling.total)}</span> positions…

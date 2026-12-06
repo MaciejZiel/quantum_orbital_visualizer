@@ -86,9 +86,9 @@ export function RadialPlot({ states, z, weight, rMax, histogram, phase, animate 
     () =>
       states.flatMap((_, k) => {
         const values = curves.radial[k];
-        const found: number[] = [];
+        const found: { key: string; r: number }[] = [];
         for (let i = 1; i < values.length; i++) {
-          if (values[i - 1] !== 0 && Math.sign(values[i]) !== Math.sign(values[i - 1])) found.push(curves.r[i]);
+          if (values[i - 1] !== 0 && Math.sign(values[i]) !== Math.sign(values[i - 1])) found.push({ key: `${k}-${i}`, r: curves.r[i] });
         }
         return found;
       }),
@@ -129,8 +129,8 @@ export function RadialPlot({ states, z, weight, rMax, histogram, phase, animate 
         </g>
       ))}
       {mean !== null && mean <= rMax && <line className="radial-mean" x1={sx(mean)} x2={sx(mean)} y1={PAD.top} y2={sy(0)} />}
-      {nodes.map((r) => (
-        <circle key={r} className="radial-node" cx={sx(r)} cy={sy(0)} r="2.4" />
+      {nodes.map(({ key, r }) => (
+        <circle key={key} className="radial-node" cx={sx(r)} cy={sy(0)} r="2.4" />
       ))}
       <path
         ref={path}

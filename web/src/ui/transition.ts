@@ -28,7 +28,20 @@ export interface TransitionFacts {
   forbiddenReason: string | null;
 }
 
+const cache = new Map<string, TransitionFacts>();
+
+/** Facts about the A, B pair; cached, since the dipole integral is not cheap. */
 export function transitionFacts(a: QuantumState, b: QuantumState, z: number): TransitionFacts {
+  const key = `${a.n},${a.l},${a.m}|${b.n},${b.l},${b.m}|${z}`;
+  let facts = cache.get(key);
+  if (!facts) {
+    facts = computeFacts(a, b, z);
+    cache.set(key, facts);
+  }
+  return facts;
+}
+
+function computeFacts(a: QuantumState, b: QuantumState, z: number): TransitionFacts {
   const [upper, lower] = a.n >= b.n ? [a, b] : [b, a];
   const gap = energyGap(a.n, b.n, z);
   const wavelengthNm = transitionWavelengthNm(a.n, b.n, z);

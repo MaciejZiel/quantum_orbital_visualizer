@@ -76,17 +76,23 @@ export function parseHash(hash: string): AppState {
     }
   }
 
-  const weight = Number(params.get("w"));
-  if (params.has("w") && Number.isFinite(weight) && weight >= 0 && weight <= 1) state.weight = weight;
+  // NaN for a missing or empty value (Number("") would be 0).
+  const number = (key: string) => {
+    const text = params.get(key)?.trim();
+    return text ? Number(text) : Number.NaN;
+  };
 
-  const z = Number(params.get("z"));
-  if (params.has("z") && Number.isFinite(z)) state.z = clamp(Math.round(z), 1, UI_MAX_Z);
+  const weight = number("w");
+  if (Number.isFinite(weight) && weight >= 0 && weight <= 1) state.weight = weight;
 
-  const seed = Number(params.get("seed"));
-  if (params.has("seed") && Number.isInteger(seed) && seed >= 0 && seed <= 999_999) state.seed = seed;
+  const z = number("z");
+  if (Number.isFinite(z)) state.z = clamp(Math.round(z), 1, UI_MAX_Z);
 
-  const points = Number(params.get("pts"));
-  if (params.has("pts") && Number.isFinite(points) && points > 0) {
+  const seed = number("seed");
+  if (Number.isInteger(seed) && seed >= 0 && seed <= 999_999) state.seed = seed;
+
+  const points = number("pts");
+  if (Number.isFinite(points) && points > 0) {
     state.points = POINT_OPTIONS.reduce((best, option) =>
       Math.abs(Math.log(option / points)) < Math.abs(Math.log(best / points)) ? option : best,
     );
