@@ -224,11 +224,26 @@ output {
 }
 .topnav {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
-  gap: var(--s3);
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+}
+.topnav > * {
+  flex: none;
 }
 .topnav .mode-switch .segment {
   padding: 0 var(--s4);
+  white-space: nowrap;
+}
+@media (max-width: 1180px) {
+  .topnav {
+    gap: var(--s2);
+  }
+  .topnav .mode-switch .segment {
+    padding: 0 var(--s3);
+  }
 }
 
 .dock {

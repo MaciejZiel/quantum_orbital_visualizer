@@ -241,7 +241,12 @@ export function App() {
   const caption = (
     <p className="caption" id="figure-caption">
       <b>Fig. 1</b>{" "}
-      {sampling?.error ? (
+      {step?.reveal === "few" && done ? (
+        <>
+          <span className="num">12</span> of <span className="num">{formatCount(sampling!.total)}</span> sampled positions,
+          each one look at the electron.
+        </>
+      ) : sampling?.error ? (
         <>Sampling failed ({sampling.error}). Change the state or reload the page to try again.</>
       ) : sampling && !done ? (
         <>
