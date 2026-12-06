@@ -1,15 +1,133 @@
 # Quantum Orbital Visualizer
 
-A desktop app that draws hydrogen orbitals as clouds of points. Each point is a position
-drawn at random from |ψ<sub>nlm</sub>|², so dense regions are where the electron is likely
-to be and the gaps are the nodes. Pick n, l and m (or a preset), and the cloud is resampled;
-drag to orbit around it.
+Hydrogen orbitals drawn as clouds of points. Each point is a position drawn at random from
+|ψ|², so dense regions are where the electron is likely to be and the dark gaps are the
+nodes. Orange means ψ > 0 and blue means ψ < 0.
+
+It started as a desktop app (Python, PySide6, ModernGL), which is still here. The browser
+version in [`web/`](web) uses the same physics and adds what the desktop app cannot do:
+superpositions of two states that evolve in time, and the photon they emit.
+
+**Open it: [maciejziel.github.io/quantum_orbital_visualizer](https://maciejziel.github.io/quantum_orbital_visualizer/)**
+
+![2p z + 3d z² superposition: the cloud sloshes up and down once per beat, coloured by the phase of ψ, with the 656 nm Balmer α line marked on a spectrum](docs/web.gif)
+
+## The browser version
+
+Pick n, l and m, or one of the presets. The cloud morphs into the new state: point i of the
+new cloud uses the same random numbers as point i of the old one, so it slides from its
+place in one distribution to the same place in the other.
+
+Switch to **Superposition** and the page draws ψ(t) = a ψ<sub>A</sub> + b ψ<sub>B</sub>
+e<sup>−iΔE t/ħ</sup>. If the two energies differ, the density sloshes back and forth once
+per beat. If the two states also differ by Δl = ±1, the centre of charge swings with it.
+That oscillating dipole is what radiates light, and the panel shows the photon: its energy,
+its wavelength on the visible spectrum next to the Balmer lines, the dipole matrix element
+and the lifetime of the upper state on that channel. **Emit a photon** lets the upper state
+decay on screen. For 2p + 3d it is Hα, 656 nm, the red line of hydrogen.
+
+Three small figures follow the cloud: the radial probability r²R² (with the sampled radii
+as bars), the angular part |Y<sub>lm</sub>| as a surface that turns with the camera, and a
+slice through the nucleus that shows where ψ = 0. The whole view is in the URL, so a link
+opens the same state, for example
+[`#p=2,1,1+4,2,1`](https://maciejziel.github.io/quantum_orbital_visualizer/#p=2,1,1+4,2,1)
+for Hβ.
+
+Drag to turn the cloud, right-drag or Shift-drag to pan, scroll or pinch to zoom,
+double-click to reset. On the keyboard: arrows turn, Shift with arrows pans, + and − zoom,
+0 resets.
+
+### How it works
+
+- Web Workers sample the cloud. Each coordinate has its own inverse-CDF table: r from
+  r²R<sub>nl</sub>², cos θ from the associated Legendre function squared, φ from cos² or
+  sin² of mφ. These are the same tables as the desktop app.
+- The first 131 072 points are drawn while the rest arrive. The workers hand over their
+  Float32Arrays without copying.
+- WebGL2 draws every point as an additive sprite into a half-float buffer. The buffer is
+  tone mapped like film exposure (1 − e<sup>−x</sup>), with a little bloom and a depth cue.
+- A superposition is sampled once, half from each state. Each frame, a point is kept with
+  probability |ψ(t)|² divided by a bound on the mixture density. That is exact rejection
+  sampling of |ψ(t)|². Every point has a fixed random number, so points stay put and only
+  appear or vanish where the density moves.
+- Energies, wavelengths, dipole matrix elements and lifetimes are computed in the page.
+  The dipole moment is a numerical integral; the lifetime uses the Einstein A coefficient.
+
+### Conventions
+
+- Lengths in Bohr radii a₀. Energies E<sub>n</sub> = −Z²/2n² hartree, with an infinitely
+  heavy nucleus. With the proton's real mass Hα is 656.5 nm; the page says 656.1 nm.
+- Wavelengths are in vacuum.
+- Real orbitals: m > 0 uses cos mφ, m < 0 uses sin |m|φ. There is no Condon–Shortley phase,
+  so p<sub>x</sub> is positive on +x.
+- Colour is the sign of ψ. In a superposition ψ is complex and the hue turns with its phase
+  relative to state A. At phase 0 and π the colours are exactly the desktop orange and blue.
+- Drawn sizes grow with the cube root of the real size. The scale bar shows the real size.
+
+### Measured speed
+
+On my laptop (Core i5-13500H with Iris Xe graphics, Linux), production build, headless
+Chromium on the GPU at 1440×900 and 1×, median of three loads, measured with
+`npm run measure`:
+
+| Scene | Points | Sampling | Frame rate | GPU time per frame |
+| --- | ---: | ---: | ---: | ---: |
+| 3d xz | 250 000 | 298 ms | 60 fps | 2.4 ms |
+| 3d xz | 500 000 | 325 ms | 60 fps | 2.9 ms |
+| 3d xz | 1 000 000 | 488 ms | 60 fps | 2.8 ms |
+| 3d xz | 2 000 000 | 563 ms | 60 fps | 7.9 ms |
+| 2p z + 3d z², time running | 1 000 000 | 470 ms | 60 fps | 7.3 ms |
+| 2p z + 3d z², time running | 2 000 000 | 624 ms | 60 fps | 7.9 ms |
+
+Sampling time runs from the request to the last point, on four workers, on a freshly
+loaded page. The display refresh rate caps the frame rate. GPU time comes from
+`EXT_disjoint_timer_query`; it varies by a few milliseconds between runs, and the machine
+had other work running.
+
+### Tests and build
+
+The TypeScript port is checked against values the Python code writes out
+(`web/scripts/make_fixtures.py` → `web/src/physics/fixtures/golden.json`): Laguerre and
+Legendre polynomials, R<sub>nl</sub>, Y<sub>lm</sub>, the inverse-CDF tables, point clouds
+from the same uniform numbers, phase colours and the camera matrices. Further tests check
+⟨r⟩ and ⟨r²⟩ against closed forms, the superposition's centre of charge at t = 0 and half a
+beat, Hα and Lyman α wavelengths, dipole matrix elements against closed forms, the 2p
+lifetime (1.6 ns), and the URL format.
+
+```bash
+cd web
+npm ci
+npm test            # Vitest
+npm run typecheck   # tsc --noEmit
+npm run dev         # http://localhost:5173
+npm run build       # static site in web/dist
+```
+
+`.github/workflows/pages.yml` builds `web/` and publishes it to GitHub Pages, with the
+repository name as the base path.
+
+Not tested automatically: the WebGL drawing and the UI. I checked them by hand and with
+headless Chromium screenshots at 1440 and 390 px wide. I have run the page in Chromium on
+Linux only. It needs WebGL2; without it the page says so and still shows the radial plot.
+
+### Stack
+
+Vite, React 19 and TypeScript; raw WebGL2, no 3D library. The renderer needs a few things
+a scene graph gets in the way of: one big vertex buffer filled in batches, additive blending
+into a float target, and two small extra passes. React only handles the panels and never
+renders per frame. Fonts (STIX Two Text and Atkinson Hyperlegible Next) are bundled, so the
+page makes no third-party requests.
+
+## The desktop app
+
+The original. It draws the same clouds with ModernGL and has a NumPy software renderer as a
+fallback.
 
 ![Rotating 2s, 3d z², 3d xz and 4f z³ clouds, orange where ψ > 0 and blue where ψ < 0](docs/orbitals.gif)
 
 ![The app showing 3d xz: two orange and two blue lobes, with the control panel on the left](docs/screenshot.jpg)
 
-## How the sampling works
+### How the sampling works
 
 The wavefunction separates into a radial part and an angular part,
 ψ = R<sub>nl</sub>(r) · Y<sub>lm</sub>(θ, φ), so each coordinate can be drawn on its own:
@@ -35,7 +153,7 @@ out compact orbitals and leave large ones dim. `exposure.py` bins the cloud on t
 planes and takes the densest cell (99.9th percentile); each renderer sets the per-point
 brightness so that cell lands just under white.
 
-## What the tests check
+### What the tests check
 
 The tests compare the sampler with results that have closed forms (lengths in Bohr radii):
 
@@ -62,7 +180,7 @@ uv run ruff check . && uv run ruff format --check .
 The widget tests run with `QT_QPA_PLATFORM=offscreen`. The OpenGL drawing itself is not
 tested automatically; I checked it by hand on a HiDPI Wayland session (screenshots above).
 
-## Running it
+### Running it
 
 Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
@@ -82,10 +200,10 @@ the GPU or, for the fallback, why OpenGL was not used. `QOV_FORCE_SOFTWARE=1` st
 Controls: left drag orbits, right or middle drag pans, the wheel zooms. "New seed" draws a
 different sample of the same state.
 
-## Limitations
+### Limitations
 
 - One electron only: hydrogen and hydrogen-like ions (the Z field). No many-electron atoms,
-  spin, fine structure or time evolution.
+  spin, fine structure or time evolution (the browser version adds two-state superpositions).
 - I draw the real orbitals (p<sub>x</sub>, d<sub>xz</sub>, ...), where the sign of m
   picks cos or sin. The complex e<sup>imφ</sup> states with definite L<sub>z</sub> would
   all look like rings around the z axis.
@@ -97,9 +215,15 @@ different sample of the same state.
 - The UI stops at n = 7. I have only run it on Linux (Mesa, Intel Iris Xe); Windows and
   macOS are untested.
 
-## Layout
+### Layout
 
 ```text
+web/                    The browser version (Vite, React, TypeScript, WebGL2)
+  src/physics/          R_nl, Y_lm, tables, sampler, energies and dipoles, with tests
+  src/sampling/         Worker pool and the sampling worker
+  src/render/           Camera, WebGL2 renderer, insets, frame loop
+  src/ui/               Panels, figures, spectrum
+  scripts/              Python fixture export, speed measurement
 src/quantum_orbital_visualizer/
   orbital_sampler.py    R_nl, Y_lm, inverse-CDF sampling, colours
   exposure.py           Peak projected density, used to set brightness
