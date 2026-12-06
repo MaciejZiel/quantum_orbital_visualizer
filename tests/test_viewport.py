@@ -198,12 +198,15 @@ def test_peak_density_is_higher_for_compact_orbitals() -> None:
     )
 
 
-def test_peak_density_scales_with_the_point_count() -> None:
+@pytest.mark.parametrize("state", [(1, 0), (3, 2), (7, 0)])
+def test_peak_density_per_point_does_not_depend_on_the_point_count(state) -> None:
     from quantum_orbital_visualizer.exposure import peak_surface_density
 
-    many = peak_surface_density(_cloud(3, 2, 40_000))
-    few = peak_surface_density(_cloud(3, 2, 20_000))
-    assert many == pytest.approx(2 * few, rel=0.15)
+    # The software renderer always draws 12k points; GL defaults to 120k. A fixed cell read
+    # 7s about 50% high at 12k; what is left is seed noise in its sparse core (+-30%).
+    few = peak_surface_density(_cloud(*state, 12_000)) / 12_000
+    many = peak_surface_density(_cloud(*state, 120_000)) / 120_000
+    assert few == pytest.approx(many, rel=0.3)
 
 
 @pytest.mark.parametrize("state", [(1, 0), (3, 2), (7, 0)])
@@ -256,6 +259,7 @@ def test_gl_watchdog_starts_at_the_first_paint_not_at_show(qtbot) -> None:
     assert not viewport._gl_watchdog.isActive()
     viewport.eventFilter(viewport._gl_widget, QPaintEvent(QRect(0, 0, 10, 10)))
     assert viewport._gl_watchdog.isActive()
+
 
 def test_software_viewport_skips_resampling_beyond_its_point_limit(qtbot, sample_calls) -> None:
     viewport = OrbitalViewport()
