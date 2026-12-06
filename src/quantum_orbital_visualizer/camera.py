@@ -75,7 +75,8 @@ class OrbitCamera:
         self.zoom = float(np.clip(zoom, MIN_ZOOM, MAX_ZOOM))
 
     def zoom_by_wheel(self, steps: float) -> None:
-        self.set_zoom(self.zoom * (1.0 + steps * 0.08))
+        # Exponential, so a large flick cannot make the factor negative.
+        self.set_zoom(self.zoom * math.exp(steps * 0.08))
 
     def reset(self) -> None:
         self.yaw, self.pitch = START_YAW, START_PITCH

@@ -221,3 +221,38 @@ def test_gl_label_is_short_and_names_the_gpu_in_the_detail(qtbot) -> None:
     text, detail = viewport.description()
     assert text == "OpenGL · 120k points"
     assert "Iris" in detail
+
+
+def test_lost_release_does_not_leave_the_camera_dragging(software, qtbot) -> None:
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+
+    software.show()
+    qtbot.waitExposed(software)
+    qtbot.mousePress(software, Qt.MouseButton.LeftButton, pos=QPoint(200, 200))
+    yaw = software.camera.yaw
+    # The release went to another window (e.g. a popup grabbed the mouse).
+    move = QMouseEvent(
+        QEvent.Type.MouseMove,
+        QPointF(260, 200),
+        software.mapToGlobal(QPointF(260, 200)),
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    QApplication.sendEvent(software, move)
+    assert software.camera.yaw == yaw
+    assert not software.is_dragging()
+
+
+def test_gl_watchdog_starts_at_the_first_paint_not_at_show(qtbot) -> None:
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QPaintEvent, QShowEvent
+
+    viewport = OrbitalViewport(backend="gl")
+    qtbot.addWidget(viewport)
+    viewport.showEvent(QShowEvent())
+    assert not viewport._gl_watchdog.isActive()
+    viewport.eventFilter(viewport._gl_widget, QPaintEvent(QRect(0, 0, 10, 10)))
+    assert viewport._gl_watchdog.isActive()

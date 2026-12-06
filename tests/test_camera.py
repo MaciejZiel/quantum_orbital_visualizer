@@ -85,3 +85,17 @@ def test_largest_orbital_fits_the_starting_view() -> None:
     edge = np.array([[0.0, 0.0, radius], [0.0, 0.0, -radius]])
     xy, _, _ = camera.project(edge, 800, 600)
     assert np.all((xy[:, 1] >= 0) & (xy[:, 1] <= 600))
+
+
+def test_fast_wheel_zoom_out_does_not_jump_to_the_minimum() -> None:
+    camera = OrbitCamera()
+    camera.zoom_by_wheel(-20)  # a fast trackpad flick can report many steps at once
+    assert camera.zoom == pytest.approx(START_ZOOM * math.exp(-20 * 0.08))
+    assert camera.zoom > 0.2
+
+
+def test_wheel_in_and_out_returns_to_the_same_zoom() -> None:
+    camera = OrbitCamera()
+    camera.zoom_by_wheel(3)
+    camera.zoom_by_wheel(-3)
+    assert camera.zoom == pytest.approx(START_ZOOM)

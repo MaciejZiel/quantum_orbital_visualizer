@@ -85,6 +85,11 @@ class OrbitInteraction:
         if self._drag_anchor is None or self._drag_mode is None:
             super().mouseMoveEvent(event)
             return
+        if not event.buttons() & self._drag_button:
+            # The release went elsewhere (another window grabbed the mouse): end the drag.
+            self._end_drag()
+            event.accept()
+            return
         delta = event.position() - self._drag_anchor
         self._drag_anchor = event.position()
         if self._drag_mode == "orbit":
@@ -98,12 +103,15 @@ class OrbitInteraction:
         if event.button() != self._drag_button:
             event.accept()
             return
+        self._end_drag()
+        event.accept()
+
+    def _end_drag(self) -> None:
         self._drag_button = Qt.MouseButton.NoButton
         self._drag_mode = None
         self._drag_anchor = None
         self._sync_animation_timer()
         self._camera_moved()
-        event.accept()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         self.camera.zoom_by_wheel(event.angleDelta().y() / 120.0)

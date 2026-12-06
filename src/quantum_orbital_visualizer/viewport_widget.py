@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 import numpy as np
-from PySide6.QtCore import QTimer, Signal
+from PySide6.QtCore import QEvent, QTimer, Signal
 from PySide6.QtGui import QImage, QPainter, QPaintEvent
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
@@ -164,6 +164,7 @@ class OrbitalViewport(QWidget):
             self._gl_widget.zoom_changed.connect(self.zoom_changed.emit)
             self._gl_widget.rendering_failed.connect(self._switch_to_software)
             self._gl_widget.rendering_ready.connect(self._on_gl_ready)
+            self._gl_widget.installEventFilter(self)
             self._stack.addWidget(self._gl_widget)
         self._stack.addWidget(self._software_widget)
         self._stack.setCurrentWidget(self._gl_widget or self._software_widget)
@@ -197,10 +198,17 @@ class OrbitalViewport(QWidget):
             detail += " Chosen by QOV_FORCE_SOFTWARE or a Qt platform without OpenGL."
         return text, detail
 
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        if self._gl_widget is not None and not self._gl_widget.is_ready():
+    def eventFilter(self, watched, event) -> bool:
+        # Count from the GL widget's first paint, not from show: a window that opens
+        # minimised or on another workspace is not exposed and gets no context yet.
+        if (
+            watched is self._gl_widget
+            and event.type() == QEvent.Type.Paint
+            and not self._gl_widget.is_ready()
+            and not self._gl_watchdog.isActive()
+        ):
             self._gl_watchdog.start()
+        return super().eventFilter(watched, event)
 
     def apply_parameters(self, parameters: OrbitalParameters) -> None:
         resample = (
