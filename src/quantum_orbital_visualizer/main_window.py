@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QMainWindow, QScrollArea, QWidget
 
 from .control_panel import OrbitalControlPanel
@@ -15,11 +16,8 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Quantum Orbital Visualizer")
-        # 1460x920 is too tall for a 1080p screen at 125% scaling (1536x864 available).
-        available = self.screen().availableGeometry()
-        self.resize(
-            min(1460, int(available.width() * 0.85)), min(920, int(available.height() * 0.85))
-        )
+        self.fit_to(self.screen().availableGeometry())
+        self._fitted_on_show = False
 
         root = QWidget()
         layout = QHBoxLayout(root)
@@ -43,6 +41,20 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         self.setStyleSheet(_MAIN_WINDOW_STYLESHEET.replace("ICONS", _ICON_DIR.as_posix()))
         self._bind_controls()
+
+    def fit_to(self, available: QRect) -> None:
+        # 1460x920 is too tall for a 1080p screen at 125% scaling (1536x864 available).
+        self.resize(
+            min(1460, int(available.width() * 0.85)), min(920, int(available.height() * 0.85))
+        )
+
+    def showEvent(self, event: QShowEvent) -> None:
+        # Before the first show, screen() is the primary screen, which may not be the one
+        # the window opens on.
+        if not self._fitted_on_show:
+            self._fitted_on_show = True
+            self.fit_to(self.screen().availableGeometry())
+        super().showEvent(event)
 
     def _bind_controls(self) -> None:
         self.control_panel.parameters_changed.connect(self.viewport.apply_parameters)
@@ -140,20 +152,20 @@ QSpinBox::up-button:hover, QSpinBox::down-button:hover {
     background: #2a2c31;
 }
 QSpinBox::up-arrow {
-    image: url(ICONS/arrow-up.svg);
+    image: url("ICONS/arrow-up.svg");
     width: 10px;
     height: 7px;
 }
 QSpinBox::down-arrow, QComboBox::down-arrow {
-    image: url(ICONS/arrow-down.svg);
+    image: url("ICONS/arrow-down.svg");
     width: 10px;
     height: 7px;
 }
 QSpinBox::up-arrow:disabled, QSpinBox::up-arrow:off {
-    image: url(ICONS/arrow-up-off.svg);
+    image: url("ICONS/arrow-up-off.svg");
 }
 QSpinBox::down-arrow:disabled, QSpinBox::down-arrow:off {
-    image: url(ICONS/arrow-down-off.svg);
+    image: url("ICONS/arrow-down-off.svg");
 }
 QComboBox::drop-down {
     border: none;
