@@ -148,7 +148,6 @@ uniform vec3 uCollapseTo;
 // H2+: x = half the bond length (scene units, 0 = off), y = +1 bonding / -1 antibonding,
 // z = 1 / sqrt(2 (1 +- S)), w = scene units per a0. Even points belong to proton A.
 uniform vec4 uMolecule;
-uniform vec4 uTint;           // rgb (linear), a = 1: colour by tint and lightness, not by phase
 uniform int uMarker;          // 1: draw up to two bright markers at uMarkerPos instead
 uniform vec3 uMarkerPos[2];
 uniform vec3 uMarkerColor;
@@ -179,10 +178,6 @@ vec3 shade(vec2 psiPair, int i, float u, out float visible) {
     float w = mixture > 0.0 ? (re * re + im * im) / (bound * mixture) : 0.0;
     // Keep the point with probability w; the ramp makes points fade instead of pop.
     visible = clamp((w - u) / 0.06 + 0.5, 0.0, 1.0);
-  }
-  if (uTint.a > 0.0) {
-    float lightness = sqrt(clamp(psiPair.x * psiPair.x / uRef[i], 0.0, 1.0));
-    return uTint.rgb * mix(0.22, 1.0, lightness) * uGain[i];
   }
   return phaseColor(re, im, uRef[i]) * uGain[i];
 }
