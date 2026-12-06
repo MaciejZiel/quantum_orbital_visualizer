@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { energyHartree, HARTREE_EV } from "./physics/dynamics";
+import { lcaoEnergy } from "./physics/molecule";
 import { meanRadius } from "./physics/orbital";
-import { single, superposition } from "./physics/sampler";
+import { type CloudSpec, single, superposition } from "./physics/sampler";
 import { RendererUnavailable } from "./render/renderer";
 import { type Scene, Viewer, type ViewerStatus } from "./render/viewer";
 import { type AppState, parseHash, serializeHash } from "./state";
@@ -10,6 +11,7 @@ import { formatCount, signed } from "./ui/format";
 import { useMediaQuery } from "./ui/hooks";
 import { Figures, OrbitalName, OrbitalPanel, PhaseLegend, SuperpositionPanel, Transition, ViewSettings } from "./ui/Panels";
 import { Segmented } from "./ui/Segmented";
+import { EnergyCurve, MoleculePanel } from "./ui/Molecule";
 import { BALMER_UPPER, balmerPair, STORY, StoryCard } from "./ui/Story";
 import type { TransitionFacts } from "./ui/transition";
 
@@ -21,6 +23,9 @@ function initialState(): AppState {
   if (!params.has("pts") && window.matchMedia("(max-width: 700px)").matches) state.points = 500_000;
   return state;
 }
+
+// H2+ draws the hydrogen 1s cloud at a fixed scale, so protons 8 a0 apart still fit.
+const MOLECULE_SPEC: CloudSpec = { ...single({ n: 1, l: 0, m: 0 }, 1), scale: 0.2 };
 
 function niceLength(pixelsPerA0: number): number {
   const candidates = [0.5, 1, 2, 5, 10, 20, 50, 100, 200];
@@ -98,9 +103,14 @@ export function App() {
   );
   const reveal = step?.reveal === "few" ? 12 : step?.reveal === "all" ? shown.points : null;
   const { mode, orbital, pair, z } = shown;
-  const specKey = mode === "orbital" ? JSON.stringify([orbital, z]) : JSON.stringify([pair, z]);
-  // biome-ignore lint: the key covers the inputs
-  const spec = useMemo(() => (mode === "orbital" ? single(orbital, z) : superposition(pair[0], pair[1], 0.5, z)), [specKey]);
+  const specKey = mode === "orbital" ? JSON.stringify([orbital, z]) : mode === "molecule" ? "h2" : JSON.stringify([pair, z]);
+  const spec = useMemo(
+    () => (mode === "orbital" ? single(orbital, z) : mode === "molecule" ? MOLECULE_SPEC : superposition(pair[0], pair[1], 0.5, z)),
+    // biome-ignore lint: the key covers the inputs
+    [specKey],
+  );
+  const molecule = mode === "molecule" ? { bond: shown.bond, bonding: shown.bonding } : null;
+  const moleculeKey = molecule ? `${molecule.bond},${molecule.bonding}` : "";
 
   useEffect(() => {
     const scene: Scene = {
@@ -109,15 +119,17 @@ export function App() {
       seed: shown.seed,
       points: shown.points,
       cut: shown.cut,
-      playing: playing || story !== null,
+      playing: playing || (story !== null && !reducedMotion),
       autoRotate,
       reducedMotion,
       exposure,
       pointSize,
       reveal,
+      molecule,
     };
     viewerRef.current?.setScene(scene);
-  }, [spec, shown.weight, shown.seed, shown.points, shown.cut, playing, story, autoRotate, reducedMotion, reveal, exposure, pointSize]);
+    // biome-ignore lint: moleculeKey stands for molecule
+  }, [moleculeKey, spec, shown.weight, shown.seed, shown.points, shown.cut, playing, story, autoRotate, reducedMotion, reveal, exposure, pointSize]);
 
   // Tour steps with a photon: let the new cloud arrive, then decay. Balmer steps through its lines.
   useEffect(() => {
@@ -195,6 +207,7 @@ export function App() {
   };
 
   const phase = useCallback(() => viewerRef.current?.relativePhase ?? 0, []);
+  const shownBond = useCallback(() => viewerRef.current?.shownBond ?? Number.NaN, []);
   const sampling = status?.sampling ?? null;
   const done = sampling !== null && sampling.milliseconds !== null;
   const scaleLength = status && status.pixelsPerA0 > 0 ? niceLength(status.pixelsPerA0) : null;
@@ -203,13 +216,18 @@ export function App() {
   const title =
     mode === "orbital" ? (
       <OrbitalName state={orbital} />
+    ) : mode === "molecule" ? (
+      <>{shown.bonding === 1 ? "σ bonding" : "σ* antibonding"}</>
     ) : (
       <>
         <OrbitalName state={pair[0]} /> <span className="plus">+</span> <OrbitalName state={pair[1]} />
       </>
     );
+  const bondEnergy = lcaoEnergy(shown.bond, shown.bonding) * HARTREE_EV;
   const facts =
-    mode === "orbital"
+    mode === "molecule"
+      ? [`R = ${shown.bond.toFixed(2)} a₀`, `E = ${signed(bondEnergy, 2)} eV`, "LCAO approximation"]
+      : mode === "orbital"
       ? [
           `n = ${orbital.n}, l = ${orbital.l}, m = ${signed(orbital.m, 0)}`,
           `⟨r⟩ = ${Number(meanRadius(orbital.n, orbital.l, z).toFixed(2))} a₀`,
@@ -240,7 +258,9 @@ export function App() {
       )}{" "}
       {mode === "orbital"
         ? "Brightness counts overlapping points."
-        : "Points come and go as |ψ(t)|² moves; shown about half at a time."}
+        : mode === "molecule"
+          ? "Half the points sit on each proton; a point is kept with the share of (ψA ± ψB)² in the two clouds."
+          : "Points come and go as |ψ(t)|² moves; shown about half at a time."}
     </p>
   );
 
@@ -274,6 +294,7 @@ export function App() {
       options={[
         { value: "orbital", label: "One orbital" },
         { value: "superposition", label: "Superposition" },
+        { value: "molecule", label: "H₂⁺" },
       ]}
     />
   );
@@ -281,6 +302,8 @@ export function App() {
   const panel =
     mode === "orbital" ? (
       <OrbitalPanel state={state} update={update} />
+    ) : mode === "molecule" ? (
+      <MoleculePanel state={state} update={update} />
     ) : (
       <SuperpositionPanel
         state={state}
@@ -308,7 +331,10 @@ export function App() {
     />
   );
 
-  const figures = (
+  const figures =
+    mode === "molecule" ? (
+      <EnergyCurve state={shown} bond={shownBond} />
+    ) : (
     <Figures state={shown} status={status} phase={phase} playing={playing} glyphRefs={[setGlyphA, setGlyphB]} sliceRef={setSlice} drawn={!error} />
   );
 
@@ -317,7 +343,7 @@ export function App() {
       type="button"
       className="button measure-button"
       onClick={measure}
-      disabled={!done || measuring !== null || error !== null}
+      disabled={!done || measuring !== null || error !== null || mode === "molecule"}
       aria-keyshortcuts="M"
       title="Draw one position from |ψ|² (M)"
     >
@@ -343,8 +369,13 @@ export function App() {
   const masthead = (
     <header className="masthead">
       <h1 className="state-title">
-        <span className="lead">{z === 1 ? "Hydrogen" : `Z = ${z} ion`}</span>
-        <span className="state-name" key={JSON.stringify([mode, orbital, pair])}>
+        <span className="lead">{mode === "molecule" ? (
+            <>
+              H<sub>2</sub>
+              <sup>+</sup> molecular ion
+            </>
+          ) : z === 1 ? "Hydrogen" : `Z = ${z} ion`}</span>
+        <span className="state-name" key={JSON.stringify([mode, orbital, pair, mode === "molecule" && shown.bonding])}>
           {title}
         </span>
       </h1>

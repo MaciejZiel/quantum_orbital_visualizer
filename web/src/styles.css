@@ -1627,3 +1627,41 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 .app[data-compact][data-story] .compact-strip {
   display: none;
 }
+
+/* H2+ */
+.panel-note {
+  font-family: var(--serif);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.energy-line {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.2;
+  opacity: 0.6;
+  transition:
+    opacity 240ms ease,
+    stroke 240ms ease;
+}
+.energy-line[data-active] {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  opacity: 1;
+}
+.energy-label {
+  font-family: var(--serif);
+  font-size: 12px;
+  fill: var(--ink-2);
+}
+.energy-dot {
+  fill: var(--ink);
+  stroke: var(--plate);
+  stroke-width: 1.5;
+}
+.state-title .lead sub,
+.state-title .lead sup {
+  font-size: 0.55em;
+  line-height: 0;
+}
