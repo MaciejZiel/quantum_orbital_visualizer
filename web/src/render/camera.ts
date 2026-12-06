@@ -6,8 +6,9 @@ export const BASE_DISTANCE = 4.2;
 export const FIELD_OF_VIEW = (50 * Math.PI) / 180;
 export const NEAR_PLANE = 0.1;
 export const FAR_PLANE = 40;
-export const MIN_ZOOM = 0.2;
-export const MAX_ZOOM = 4.0;
+export const MIN_ZOOM = 0.08;
+// From the whole of a 7s cloud out to one lobe of 2p filling the screen.
+export const MAX_ZOOM = 40;
 // Closer than the desktop app (1.25): the cloud is the page, so a 3d orbital fills most of the
 // height. 7s reaches past the edges at this zoom; scrolling out shows all of it.
 export const START_ZOOM = 1.9;
@@ -100,9 +101,11 @@ export class OrbitCamera {
     this.pitch = clamp(this.pitch + dyPixels * 0.008, -MAX_PITCH, MAX_PITCH);
   }
 
+  /** A drag moves the cloud about as far as the pointer at any zoom. */
   panBy(dxPixels: number, dyPixels: number): void {
-    this.panX += dxPixels * 0.0025;
-    this.panY -= dyPixels * 0.0025;
+    const perPixel = 0.0025 * (this.distance / BASE_DISTANCE) * Math.sqrt(START_ZOOM);
+    this.panX += dxPixels * perPixel;
+    this.panY -= dyPixels * perPixel;
   }
 
   setZoom(zoom: number): void {

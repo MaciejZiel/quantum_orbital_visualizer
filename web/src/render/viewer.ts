@@ -7,7 +7,7 @@ import { type QuantumState, radialExtent, realSphericalHarmonic, wavefunctionFac
 import { acceptance, type CloudSpec } from "../physics/sampler";
 import { SamplerPool } from "../sampling/pool";
 import type { BatchResult } from "../sampling/protocol";
-import { focalLength, OrbitCamera, START_PITCH, START_YAW, START_ZOOM } from "./camera";
+import { focalLength, MAX_ZOOM, MIN_ZOOM, OrbitCamera, START_PITCH, START_YAW, START_ZOOM } from "./camera";
 import { type Inset, InsetRenderer, type Rect, type StateUniforms } from "./insets";
 import { type CloudDraw, type CloudLook, OrbitalRenderer, RendererUnavailable } from "./renderer";
 
@@ -56,6 +56,8 @@ export interface Scene {
   autoRotate: boolean;
   reducedMotion: boolean;
   exposure: number;
+  /** Sprite size relative to the default. */
+  pointSize: number;
   /** Story mode: show only this many points, growing from the count shown before. */
   reveal: number | null;
 }
@@ -118,7 +120,7 @@ interface Cloud {
 }
 
 // Sprite size in CSS pixels at unit depth, for 120k points (the desktop app's default).
-const BASE_POINT_SCALE = 7;
+const BASE_POINT_SCALE = 9;
 const BASE_POINT_COUNT = 120_000;
 // Summed light aimed for in the densest part of the cloud.
 const PEAK_EXPOSURE = 1.3;
@@ -196,6 +198,8 @@ export class Viewer {
   private intro: { started: number | null } | null = null;
   private introPending = true;
   private lastInput = 0;
+  /** Wheel zoom eases towards this, keeping the point under the cursor in place. */
+  private zoomTarget: { zoom: number; x: number; y: number } | null = null;
   private reveal: { from: number; to: number; started: number; ms: number } | null = null;
   private measurement: { at: [number, number, number]; rA0: number; started: number; reduced: boolean } | null = null;
   private disposed = false;
@@ -301,7 +305,7 @@ export class Viewer {
     const cloud = this.current;
     const scene = this.scene;
     if (!cloud?.sample || !scene || this.transition) return false;
-    const look = this.look(cloud, cloud.filled, pointScaleFor(cloud.capacity));
+    const look = this.look(cloud, cloud.filled, this.spriteScale(scene, cloud.capacity));
     const count = cloud.sample.length / 5;
     for (let tries = 0; tries < 500; tries++) {
       const i = Math.floor(Math.random() * count) * 5;
@@ -331,6 +335,7 @@ export class Viewer {
 
   resetView(): void {
     const c = this.camera;
+    this.zoomTarget = null;
     if (this.scene?.reducedMotion) {
       c.reset();
     } else {
@@ -508,6 +513,7 @@ export class Viewer {
       coasting ||
       this.transition !== null ||
       this.cameraTween !== null ||
+      this.zoomTarget !== null ||
       this.emission !== null ||
       this.intro !== null ||
       this.measurement !== null ||
@@ -562,6 +568,7 @@ export class Viewer {
         camera.reset();
       }
     } else if (!this.dragging) {
+      if (this.zoomTarget) this.easeZoom(dt);
       if (scene.autoRotate && !this.measurement) {
         camera.yaw += IDLE_ROTATE_SPEED * smoothstep((now - this.lastInput - IDLE_AFTER_MS) / IDLE_RAMP_MS) * dt;
       }
@@ -605,6 +612,31 @@ export class Viewer {
     }
   }
 
+  /** One frame of wheel zoom: close a share of the gap in log space, anchored at the cursor. */
+  private easeZoom(dt: number): void {
+    const target = this.zoomTarget!;
+    const camera = this.camera;
+    const before = camera.distance;
+    const gap = Math.log(target.zoom / camera.zoom);
+    const instant = Math.abs(gap) < 1e-3 || dt === 0 || this.scene?.reducedMotion;
+    const step = instant ? gap : gap * (1 - Math.exp(-dt / 0.09));
+    camera.setZoom(camera.zoom * Math.exp(step));
+    if (step === gap) this.zoomTarget = null;
+    // The cursor's ray meets the plane through the cloud's centre at x d aspect / f; keep that point fixed.
+    const f = focalLength(this.cssWidth, this.cssHeight);
+    const aspect = this.cssWidth / this.cssHeight;
+    const change = camera.distance - before;
+    camera.panX += ((target.x * aspect) / f) * change;
+    camera.panY += (target.y / f) * change;
+  }
+
+  /** Sprites grow a little faster than the cloud when zooming in, so a close view stays dense. */
+  private spriteScale(scene: Scene, count: number): number {
+    // Capped: big sprites cost fill rate, and close up the frame is all cloud.
+    const zoomGrowth = (this.camera.zoom / START_ZOOM) ** 0.25;
+    return pointScaleFor(count) * scene.pointSize * Math.min(Math.max(zoomGrowth, 0.75), 1.8);
+  }
+
   private look(cloud: Cloud, visibleCount: number, pointScale: number): CloudLook {
     const sampled = cloud.spec.amplitudes;
     const mixed = sampled[1] > 0;
@@ -630,7 +662,7 @@ export class Viewer {
     const current = this.current!;
     const camera = this.camera;
     const shown = Math.min(current.filled, Math.floor(this.shownCount(now)));
-    const pointScale = this.reveal ? Math.min(REVEAL_MAX_SPRITE, pointScaleFor(Math.max(shown, 1))) : pointScaleFor(current.capacity);
+    const pointScale = this.reveal ? Math.min(REVEAL_MAX_SPRITE, pointScaleFor(Math.max(shown, 1))) : this.spriteScale(scene, current.capacity);
     const draws: CloudDraw[] = [];
     const lookCurrent = this.look(current, shown, pointScale);
     if (this.transition && this.previous) {
@@ -641,7 +673,7 @@ export class Viewer {
         draws.push({ buffer: current.buffer, count: shown, look: lookCurrent, previous: { buffer: previous.buffer, look: lookPrevious }, morph: t });
       } else {
         const t = Math.min((now - this.transition.started) / FADE_MS, 1);
-        const previousScale = pointScaleFor(previous.capacity);
+        const previousScale = this.spriteScale(scene, previous.capacity);
         const fadedPrevious = this.look(previous, previous.filled, previousScale);
         draws.push({
           buffer: previous.buffer,
@@ -840,6 +872,7 @@ export class Viewer {
       this.lastInput = performance.now();
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       this.cameraTween = null;
+      this.zoomTarget = null;
       this.velocity = { yaw: 0, pitch: 0 };
       if (pointers.size === 2) {
         pinch = pinchState();
@@ -903,7 +936,13 @@ export class Viewer {
       const pixels = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 400 : event.deltaY;
       this.cameraTween = null;
       this.lastInput = performance.now();
-      this.camera.zoomBy(-pixels / 120);
+      const rect = canvas.getBoundingClientRect();
+      const from = this.zoomTarget?.zoom ?? this.camera.zoom;
+      this.zoomTarget = {
+        zoom: Math.min(Math.max(from * Math.exp((-pixels / 120) * 0.12), MIN_ZOOM), MAX_ZOOM),
+        x: ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        y: 1 - ((event.clientY - rect.top) / rect.height) * 2,
+      };
       this.requestFrame();
     };
 
