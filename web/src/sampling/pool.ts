@@ -31,8 +31,8 @@ export function defaultWorkerCount(): number {
 
 export class SamplerPool {
   readonly size: number;
-  private readonly workers: Worker[];
-  private readonly idle: Worker[];
+  private workers: Worker[] = [];
+  private idle: Worker[] = [];
   private current: JobInfo | null = null;
   private handlers: JobHandlers | null = null;
   private queue: number[] = [];
@@ -44,23 +44,39 @@ export class SamplerPool {
 
   constructor(size = defaultWorkerCount()) {
     this.size = size;
-    this.workers = Array.from(
-      { length: size },
-      () => new Worker(new URL("./sampler.worker.ts", import.meta.url), { type: "module" }),
-    );
-    this.idle = [...this.workers];
-    for (const worker of this.workers) {
+    this.spawn();
+  }
+
+  /** Start workers until the pool is full again (after a failure removed some). */
+  private spawn(): void {
+    while (this.workers.length < this.size) {
+      const worker = new Worker(new URL("./sampler.worker.ts", import.meta.url), { type: "module" });
       worker.onmessage = (event: MessageEvent<BatchResult | BatchFailure>) => this.receive(worker, event.data);
       worker.onerror = (event) => {
         event.preventDefault();
-        const handlers = this.handlers;
-        this.cancel();
-        handlers?.onError(event.message || "a sampling worker failed to start");
+        this.fail(worker, event.message || "a sampling worker failed");
       };
+      worker.onmessageerror = () => this.fail(worker, "a sampling worker sent a message that could not be read");
+      this.workers.push(worker);
+      this.idle.push(worker);
     }
   }
 
+  /**
+   * Drop a broken worker and fail the running job. The next run starts a replacement, so a
+   * worker that cannot load fails each run visibly instead of being respawned in a loop.
+   */
+  private fail(worker: Worker, message: string): void {
+    worker.terminate();
+    this.workers = this.workers.filter((w) => w !== worker);
+    this.idle = this.idle.filter((w) => w !== worker);
+    const handlers = this.handlers;
+    this.cancel();
+    handlers?.onError(message);
+  }
+
   run(spec: CloudSpec, seed: number, total: number, histogram: { bins: number; max: number }, handlers: JobHandlers): void {
+    this.spawn();
     this.current = { job: this.nextJob++, spec, seed, total, histogramBins: histogram.bins, histogramMax: histogram.max };
     this.handlers = handlers;
     this.filled = 0;
