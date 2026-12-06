@@ -1,6 +1,13 @@
+"""Run the app from a checkout without installing it.
+
+Starts the app in a child process per Qt platform plugin (wayland, then xcb) and moves on
+only when the plugin itself fails to start, which Qt reports by aborting.
+"""
+
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -14,7 +21,6 @@ def _child_environment(platform_name: str) -> dict[str, str]:
     env = os.environ.copy()
     env[BOOTSTRAP_FLAG] = "1"
     env["QT_QPA_PLATFORM"] = platform_name
-    env.setdefault("QT_OPENGL", "software")
     return env
 
 
@@ -35,14 +41,20 @@ def _run_bootstrap() -> int:
     print("QOV launcher: probing Qt window backends...", flush=True)
     for platform_name in _candidate_platforms():
         print(f"QOV launcher: trying QT_QPA_PLATFORM={platform_name}", flush=True)
-        completed = subprocess.run(
-            [sys.executable, __file__],
-            cwd=PROJECT_ROOT,
-            env=_child_environment(platform_name),
-            check=False,
-        )
-        if completed.returncode == 0:
-            return 0
+        try:
+            completed = subprocess.run(
+                [sys.executable, __file__],
+                cwd=PROJECT_ROOT,
+                env=_child_environment(platform_name),
+                check=False,
+            )
+        except KeyboardInterrupt:
+            return 130
+        if completed.returncode == -signal.SIGINT:
+            return 130
+        if completed.returncode not in (-signal.SIGABRT, 128 + signal.SIGABRT):
+            # The window opened (or the app failed for a reason another plugin won't fix).
+            return completed.returncode
 
     print(
         "QOV launcher: Qt could not open a desktop window.\n"
