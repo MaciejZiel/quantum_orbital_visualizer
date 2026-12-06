@@ -61,6 +61,8 @@ export interface Scene {
   pointSize: number;
   /** H2+: draw the (1s) cloud as sigma or sigma* around two protons this far apart (a0). */
   molecule: { bond: number; bonding: 1 | -1 } | null;
+  /** Changes on every tour step, so a photon emitted in one step does not carry into the next. */
+  step: string;
   /** Story mode: show only this many points, growing from the count shown before. */
   reveal: number | null;
 }
@@ -208,6 +210,7 @@ export class Viewer {
   private zoomTarget: { zoom: number; x: number; y: number } | null = null;
   /** Shown proton distance (a0); eases towards the scene's. */
   private bond = MOLECULE_ENTRY_BOND;
+  private bonding: 1 | -1 = 1;
   private reveal: { from: number; to: number; started: number; ms: number } | null = null;
   private measurement: { at: [number, number, number]; rA0: number; started: number; reduced: boolean } | null = null;
   private disposed = false;
@@ -280,13 +283,13 @@ export class Viewer {
     const key = sceneKey(scene);
     const pending = this.incoming?.key ?? this.current?.key;
     if (key !== pending) this.sample(scene, key);
-    if (!before || before.weight !== scene.weight || before.spec !== scene.spec) {
+    if (!before || before.weight !== scene.weight || before.spec !== scene.spec || before.step !== scene.step) {
       this.emission = null;
       this.weight = scene.weight;
     }
     if (before && before.reducedMotion !== scene.reducedMotion && scene.reducedMotion) this.velocity = { yaw: 0, pitch: 0 };
     if (scene.reveal !== (before?.reveal ?? null)) this.setReveal(scene, before);
-    if (scene.molecule && !before?.molecule) this.bond = scene.reducedMotion ? scene.molecule.bond : MOLECULE_ENTRY_BOND;
+    if (scene.molecule) this.bonding = scene.molecule.bonding;
     this.requestFrame();
   }
 
@@ -318,7 +321,7 @@ export class Viewer {
   measure(): boolean {
     const cloud = this.current;
     const scene = this.scene;
-    if (!cloud?.sample || !scene || this.transition || scene.molecule) return false;
+    if (!cloud?.sample || !scene || this.transition || isMolecular(cloud)) return false;
     const look = this.look(cloud, cloud.filled, this.spriteScale(scene, cloud.capacity));
     const count = cloud.sample.length / 5;
     for (let tries = 0; tries < 500; tries++) {
@@ -374,6 +377,7 @@ export class Viewer {
   /** Nudge the camera from the keyboard. */
   nudge(yaw: number, pitch: number, zoomSteps = 0, panX = 0, panY = 0): void {
     this.cameraTween = null;
+    if (zoomSteps) this.zoomTarget = null;
     this.lastInput = performance.now();
     this.camera.orbitBy(yaw, pitch);
     if (zoomSteps) this.camera.zoomBy(zoomSteps);
@@ -446,6 +450,7 @@ export class Viewer {
     // The very first cloud fills in as it arrives; later ones wait and then morph.
     if (!this.current) {
       this.current = cloud;
+      this.enterMolecule(null, cloud);
       this.startIntro();
     }
     this.emitStatus(result.offset === 0);
@@ -461,6 +466,7 @@ export class Viewer {
       if (this.previous) this.renderer.deleteBuffer(this.previous.buffer);
       this.previous = this.current;
       this.current = cloud;
+      this.enterMolecule(this.previous, cloud);
       const reduced = this.scene?.reducedMotion ?? false;
       if (reduced) {
         this.renderer.deleteBuffer(this.previous.buffer);
@@ -479,6 +485,13 @@ export class Viewer {
     }
     this.emitStatus(true);
     this.requestFrame();
+  }
+
+  /** The protons fly in from far apart when the H2+ cloud first appears. */
+  private enterMolecule(before: Cloud | null, cloud: Cloud): void {
+    const target = this.scene?.molecule?.bond;
+    if (!isMolecular(cloud) || target === undefined || (before && isMolecular(before))) return;
+    this.bond = this.scene?.reducedMotion ? target : MOLECULE_ENTRY_BOND;
   }
 
   private startIntro(): void {
@@ -524,7 +537,7 @@ export class Viewer {
     const coasting = Math.abs(this.velocity.yaw) + Math.abs(this.velocity.pitch) > 1e-4;
     const now = performance.now();
     const revealing = this.reveal !== null && now - this.reveal.started < this.reveal.ms;
-    const bonding = scene.molecule !== null && Math.abs(this.bond - scene.molecule.bond) > 1e-3;
+    const bonding = scene.molecule !== null && this.current !== null && isMolecular(this.current) && Math.abs(this.bond - scene.molecule.bond) > 1e-3;
     return (
       (scene.autoRotate && !this.dragging) ||
       evolving ||
@@ -559,7 +572,8 @@ export class Viewer {
       this.frameTimes.push(now);
       while (this.frameTimes.length > 0 && now - this.frameTimes[0] > 1000) this.frameTimes.shift();
     }
-    this.emitStatus(false);
+    // The measurement label follows the marker, so it gets every frame.
+    this.emitStatus(this.measurement !== null);
     if (this.animating()) {
       this.requestFrame();
     } else {
@@ -598,7 +612,7 @@ export class Viewer {
       this.velocity.yaw *= decay;
       this.velocity.pitch *= decay;
     }
-    if (scene.molecule) {
+    if (scene.molecule && this.current && isMolecular(this.current)) {
       // Slow on entry so the protons are seen approaching, quick to follow the slider after.
       const gap = scene.molecule.bond - this.bond;
       const tau = Math.abs(gap) > 1.5 ? 0.55 : 0.12;
@@ -643,8 +657,9 @@ export class Viewer {
     const camera = this.camera;
     const before = camera.distance;
     const gap = Math.log(target.zoom / camera.zoom);
-    const instant = Math.abs(gap) < 1e-3 || dt === 0 || this.scene?.reducedMotion;
-    const step = instant ? gap : gap * (1 - Math.exp(-dt / 0.09));
+    const instant = Math.abs(gap) < 1e-3 || this.scene?.reducedMotion;
+    // The first frame after the loop was idle has no dt; take a nominal one instead of jumping.
+    const step = instant ? gap : gap * (1 - Math.exp(-(dt || 1 / 60) / 0.09));
     camera.setZoom(camera.zoom * Math.exp(step));
     if (step === gap) this.zoomTarget = null;
     // The cursor's ray meets the plane through the cloud's centre at x d aspect / f; keep that point fixed.
@@ -667,8 +682,7 @@ export class Viewer {
     const mixed = sampled[1] > 0;
     const shown: [number, number] = mixed ? [Math.sqrt(this.weight), Math.sqrt(1 - this.weight)] : [1, 0];
     // About half the sampled points of a superposition are shown at any time; of H2+, (1 +- S) / 2.
-    const molecule = this.scene?.molecule;
-    const proposal = molecule ? 2 / (1 + molecule.bonding * overlapIntegral(this.bond)) : mixed ? 2 : 1;
+    const proposal = isMolecular(cloud) ? 2 / (1 + this.bonding * overlapIntegral(this.bond)) : mixed ? 2 : 1;
     // Same exposure rule as the desktop renderer: a scene unit spans (height / 2) * f / d
     // pixels and a sprite pointScale / d, so depth cancels.
     const focal = focalLength(this.cssWidth, this.cssHeight);
@@ -713,11 +727,17 @@ export class Viewer {
     } else {
       draws.push({ buffer: current.buffer, count: shown, look: lookCurrent, morph: 1 });
     }
-    if (scene.molecule) {
-      const S = overlapIntegral(this.bond);
+    // Only the H2+ cloud itself goes through the molecule shader: not an orbital still on
+    // screen while the 1s cloud samples, nor the other way round.
+    const S = overlapIntegral(this.bond);
+    for (const d of draws) {
+      const cloud = d.buffer === current.buffer ? current : this.previous;
+      if (cloud && isMolecular(cloud)) {
+        d.molecule = [(this.bond / 2) * cloud.scale, this.bonding, 1 / Math.sqrt(2 * (1 + this.bonding * S)), cloud.scale];
+      }
+    }
+    if (scene.molecule && isMolecular(current)) {
       const h = (this.bond / 2) * current.scale;
-      const sign = scene.molecule.bonding;
-      for (const d of draws) if (d.buffer === current.buffer) d.molecule = [h, sign, 1 / Math.sqrt(2 * (1 + sign * S)), current.scale];
       draws.push({
         buffer: current.buffer,
         count: 2,
@@ -1023,4 +1043,9 @@ function multiplyPoint(m: Float32Array, p: [number, number, number]): [number, n
   const out: [number, number, number, number] = [0, 0, 0, 0];
   for (let row = 0; row < 4; row++) out[row] = m[row] * p[0] + m[4 + row] * p[1] + m[8 + row] * p[2] + m[12 + row];
   return out;
+}
+
+/** The H2+ cloud is the only one sampled at a fixed scale. */
+function isMolecular(cloud: Cloud): boolean {
+  return cloud.spec.scale !== undefined;
 }
