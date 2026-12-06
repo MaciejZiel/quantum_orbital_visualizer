@@ -38,7 +38,7 @@ export interface CloudDraw {
   morph: number;
   /** Sprite diameter for this draw, if it differs from the frame's (a cloud fading out). */
   pointScale?: number;
-  /** 0 = in place, 1 = scattered as dust (the intro and an orbital filling in). */
+  /** 0 = in place, 1 = scattered as dust (the first-load condense). */
   scatter?: number;
   /** Measurement: pull every point towards `to` by `amount`. */
   collapse?: { to: [number, number, number]; amount: number };

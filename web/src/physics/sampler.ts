@@ -35,7 +35,7 @@ export interface CloudSpec {
   states: [QuantumState] | [QuantumState, QuantumState];
   /** Real amplitudes a, b with a^2 + b^2 = 1; b = 0 for a single state. */
   amplitudes: [number, number];
-  /** Scene units per a0, when several clouds must share one scale (the atom view). */
+  /** Scene units per a0, when the drawing needs a fixed scale (H2+ keeps both protons in view). */
   scale?: number;
 }
 
