@@ -192,7 +192,6 @@ class OrbitalControlPanel(QWidget):
 
     def current_parameters(self) -> OrbitalParameters:
         return OrbitalParameters(
-            preset=self.preset_combo.currentText(),
             n=self.n_spin.value(),
             l=self.l_spin.value(),
             m=self.m_spin.value(),

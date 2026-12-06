@@ -12,11 +12,15 @@ PRESET_STATES: dict[str, tuple[int, int, int]] = {
 
 @dataclass(frozen=True, slots=True)
 class OrbitalParameters:
-    preset: str = "Hydrogen 3d"
     n: int = 3
     l: int = 2
     m: int = 1
+    z: int = 1
     seed: int = 7
     particle_count: int = 120_000
     glow: float = 0.72
     contrast: float = 0.58
+
+    def sampling_key(self) -> tuple[int, int, int, int, int, int]:
+        """Fields that change the sampled cloud; glow and contrast only change shading."""
+        return (self.n, self.l, self.m, self.z, self.seed, self.particle_count)

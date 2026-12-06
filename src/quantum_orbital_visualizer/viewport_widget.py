@@ -152,14 +152,7 @@ class SoftwareOrbitalWidget(QWidget):
         self.update()
 
     def apply_parameters(self, parameters: OrbitalParameters) -> None:
-        requires_cloud_update = (
-            parameters.seed != self._parameters.seed
-            or parameters.particle_count != self._parameters.particle_count
-            or parameters.n != self._parameters.n
-            or parameters.l != self._parameters.l
-            or parameters.m != self._parameters.m
-            or parameters.preset != self._parameters.preset
-        )
+        requires_cloud_update = parameters.sampling_key() != self._parameters.sampling_key()
 
         self._parameters = parameters
         if requires_cloud_update:
