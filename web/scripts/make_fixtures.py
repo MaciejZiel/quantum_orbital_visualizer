@@ -10,6 +10,7 @@ rebuilds the same uniforms in TypeScript and must land on the same points.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from unittest import mock
 
@@ -169,6 +170,55 @@ def cloud_cases() -> list[dict]:
     return cases
 
 
+DIPOLE_PAIRS = [
+    ((1, 0, 0), (2, 1, 0), 1),
+    ((1, 0, 0), (2, 1, 1), 1),
+    ((1, 0, 0), (2, 1, -1), 1),
+    ((2, 0, 0), (2, 1, 0), 1),
+    ((1, 0, 0), (2, 0, 0), 1),
+    ((1, 0, 0), (3, 2, 0), 1),
+    ((2, 1, 0), (3, 2, 0), 1),
+    ((2, 1, 1), (3, 2, 1), 1),
+    ((2, 1, 1), (3, 2, -2), 1),
+    ((2, 1, -1), (3, 2, -2), 1),
+    ((3, 2, 1), (4, 3, 2), 1),
+    ((4, 3, -3), (5, 2, -2), 1),
+    ((1, 0, 0), (2, 1, 0), 2),
+]
+DIPOLE_RADIAL_POINTS = 40_001
+DIPOLE_POLAR_POINTS = 64
+DIPOLE_AZIMUTH_POINTS = 256
+
+
+def dipole(a: tuple[int, int, int], b: tuple[int, int, int], z: int) -> list[float]:
+    """<a| (x, y, z) |b> in a0 by quadrature of the Python R_nl and Y_lm."""
+    r_max = max(16.0, 8.0 * max(a[0], b[0]) ** 2) / z
+    r = np.linspace(0.0, r_max, DIPOLE_RADIAL_POINTS)
+    radial_integrand = (
+        sampler.radial_wavefunction(a[0], a[1], r, z)
+        * sampler.radial_wavefunction(b[0], b[1], r, z)
+        * r**3
+    )
+    radial = np.trapezoid(radial_integrand, r)
+    cos_theta, weights = np.polynomial.legendre.leggauss(DIPOLE_POLAR_POINTS)
+    phi = np.arange(DIPOLE_AZIMUTH_POINTS) * (2.0 * math.pi / DIPOLE_AZIMUTH_POINTS)
+    x, p = np.meshgrid(cos_theta, phi, indexing="ij")
+    w = np.broadcast_to(weights[:, None], x.shape) * (2.0 * math.pi / DIPOLE_AZIMUTH_POINTS)
+    product = sampler.real_spherical_harmonic(
+        a[1], a[2], x.ravel(), p.ravel()
+    ) * sampler.real_spherical_harmonic(b[1], b[2], x.ravel(), p.ravel())
+    product = product.reshape(x.shape) * w
+    sin_theta = np.sqrt(1.0 - x * x)
+    directions = (sin_theta * np.cos(p), sin_theta * np.sin(p), x)
+    return [float(radial * np.sum(product * d)) for d in directions]
+
+
+def dipole_cases() -> list[dict]:
+    return [
+        {"a": list(a), "b": list(b), "z": z, "vector": dipole(a, b, z)} for a, b, z in DIPOLE_PAIRS
+    ]
+
+
 def camera_cases() -> list[dict]:
     cameras = [
         OrbitCamera(),
@@ -217,6 +267,7 @@ def main() -> None:
         },
         "clouds": cloud_cases(),
         "cameras": camera_cases(),
+        "dipoles": dipole_cases(),
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(golden, separators=(",", ":")) + "\n", encoding="utf-8")
