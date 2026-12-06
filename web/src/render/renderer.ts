@@ -38,6 +38,18 @@ export interface CloudDraw {
   morph: number;
   /** Sprite diameter for this draw, if it differs from the frame's (a cloud fading out). */
   pointScale?: number;
+  /** First point to draw (one orbital of an atom). */
+  first?: number;
+  /** 0 = in place, 1 = scattered as dust (the intro and an orbital filling in). */
+  scatter?: number;
+  /** Measurement: pull every point towards `to` by `amount`. */
+  collapse?: { to: [number, number, number]; amount: number };
+  /** H2+: half bond (scene units), sign, normalisation, scene units per a0. */
+  molecule?: [number, number, number, number];
+  /** Linear RGB: colour by this instead of the phase of psi (atom subshells). */
+  tint?: [number, number, number];
+  /** Draw bright markers (protons, a measured position) instead of the cloud. */
+  markers?: { positions: [number, number, number][]; color: [number, number, number]; size: number };
 }
 
 export interface Frame {
@@ -148,6 +160,16 @@ export class OrbitalRenderer {
       "uSample",
       "uPhase",
       "uGain",
+      "uScatter",
+      "uScatterRadius",
+      "uCollapse",
+      "uCollapseTo",
+      "uMolecule",
+      "uTint",
+      "uMarker",
+      "uMarkerPos",
+      "uMarkerColor",
+      "uMarkerSize",
     ]);
     this.composite = compile(gl, FULLSCREEN_VERTEX, COMPOSITE_FRAGMENT);
     this.compositeUniforms = locations(gl, this.composite, ["uLight", "uBloom", "uBloomStrength", "uExposure", "uBackground"]);
@@ -239,7 +261,25 @@ export class OrbitalRenderer {
     gl.bindVertexArray(this.vao);
     for (const draw of frame.draws) {
       gl.uniform1f(u.uPointScale, draw.pointScale ?? frame.pointScale);
+      if (draw.markers) {
+        const { positions, color, size } = draw.markers;
+        gl.uniform1i(u.uMarker, 1);
+        gl.uniform3fv(u.uMarkerPos, [...positions[0], ...(positions[1] ?? positions[0])]);
+        gl.uniform3fv(u.uMarkerColor, color);
+        gl.uniform1f(u.uMarkerSize, size);
+        this.pointAttributes(draw.buffer, 0);
+        this.pointAttributes(draw.buffer, 2);
+        gl.drawArrays(gl.POINTS, 0, positions.length);
+        gl.uniform1i(u.uMarker, 0);
+        continue;
+      }
       if (draw.count <= 0) continue;
+      gl.uniform1f(u.uScatter, draw.scatter ?? 0);
+      gl.uniform1f(u.uScatterRadius, 2.6);
+      gl.uniform1f(u.uCollapse, draw.collapse?.amount ?? 0);
+      gl.uniform3fv(u.uCollapseTo, draw.collapse?.to ?? [0, 0, 0]);
+      gl.uniform4fv(u.uMolecule, draw.molecule ?? [0, 1, 1, 1]);
+      gl.uniform4fv(u.uTint, draw.tint ? [...draw.tint, 1] : [0, 0, 0, 0]);
       const previous = draw.previous ?? { buffer: draw.buffer, look: draw.look };
       const looks = [previous.look, draw.look];
       gl.uniform2fv(u.uAmp, looks.flatMap((look) => look.amplitudes));
@@ -250,7 +290,7 @@ export class OrbitalRenderer {
       gl.uniform1f(u.uMorph, draw.previous ? draw.morph : 1);
       this.pointAttributes(draw.buffer, 0);
       this.pointAttributes(previous.buffer, 2);
-      gl.drawArrays(gl.POINTS, 0, draw.count);
+      gl.drawArrays(gl.POINTS, draw.first ?? 0, draw.count);
     }
     gl.bindVertexArray(null);
   }

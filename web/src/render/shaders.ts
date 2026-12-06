@@ -140,6 +140,20 @@ uniform int uCutMode;      // 0 none, 1 hide the side the normal points to, 2 th
 uniform vec4 uCut;         // plane: normal (scene axes), offset
 uniform float uSlab;
 
+// Effects on the whole draw.
+uniform float uScatter;       // 0 = the cloud, 1 = loose dust in a ball of uScatterRadius
+uniform float uScatterRadius;
+uniform float uCollapse;      // 0 = the cloud, 1 = every point at uCollapseTo (a measurement)
+uniform vec3 uCollapseTo;
+// H2+: x = half the bond length (scene units, 0 = off), y = +1 bonding / -1 antibonding,
+// z = 1 / sqrt(2 (1 +- S)), w = scene units per a0. Even points belong to proton A.
+uniform vec4 uMolecule;
+uniform vec4 uTint;           // rgb (linear), a = 1: colour by tint and lightness, not by phase
+uniform int uMarker;          // 1: draw up to two bright markers at uMarkerPos instead
+uniform vec3 uMarkerPos[2];
+uniform vec3 uMarkerColor;
+uniform float uMarkerSize;
+
 // Per cloud: [0] previous, [1] current.
 uniform vec2 uAmp[2];      // shown amplitudes a, b
 uniform vec2 uSample[2];   // amplitudes the cloud was sampled with (b = 0: single state)
@@ -166,7 +180,31 @@ vec3 shade(vec2 psiPair, int i, float u, out float visible) {
     // Keep the point with probability w; the ramp makes points fade instead of pop.
     visible = clamp((w - u) / 0.06 + 0.5, 0.0, 1.0);
   }
+  if (uTint.a > 0.0) {
+    float lightness = sqrt(clamp(psiPair.x * psiPair.x / uRef[i], 0.0, 1.0));
+    return uTint.rgb * mix(0.22, 1.0, lightness) * uGain[i];
+  }
   return phaseColor(re, im, uRef[i]) * uGain[i];
+}
+
+vec3 dust(uint id, float radius) {
+  float z = 2.0 * hash01(id * 3u + 11u) - 1.0;
+  float t = 6.2831853 * hash01(id * 3u + 12u);
+  float r = radius * pow(hash01(id * 3u + 13u), 1.0 / 3.0);
+  float ring = sqrt(max(0.0, 1.0 - z * z));
+  return r * vec3(ring * cos(t), ring * sin(t), z);
+}
+
+// sigma or sigma* of H2+ at a point, and whether this point is kept (rejection test against
+// the 50/50 mixture of the two 1s clouds, as acceptance() does for superpositions).
+vec3 molecule(vec3 p, float u, out float visible) {
+  float h = uMolecule.x;
+  float a = exp(-length(p - vec3(0.0, 0.0, h)) / uMolecule.w) * 0.5641896;
+  float b = exp(-length(p + vec3(0.0, 0.0, h)) / uMolecule.w) * 0.5641896;
+  float sum = a + uMolecule.y * b;
+  float w = sum * sum / (2.0 * (a * a + b * b) + 1e-30);
+  visible = clamp((w - u) / 0.06 + 0.5, 0.0, 1.0);
+  return phaseColor(sum * uMolecule.z, 0.0, uRef[1]) * uGain[1];
 }
 
 vec3 toSpherical(vec3 p) {
@@ -175,10 +213,24 @@ vec3 toSpherical(vec3 p) {
 }
 
 void main() {
-  float u = hash01(uint(gl_VertexID));
+  if (uMarker == 1) {
+    vec4 markerView = uModelView * vec4(uMarkerPos[gl_VertexID], 1.0);
+    gl_Position = uProjection * markerView;
+    gl_PointSize = uMarkerSize;
+    vLight = uMarkerColor;
+    return;
+  }
+  uint id = uint(gl_VertexID);
+  float u = hash01(id);
   float visible1, visible0 = 0.0;
-  vec3 light = shade(aPsi, 1, u, visible1) * visible1;
+  vec3 light;
   vec3 position = aPos;
+  if (uMolecule.x > 0.0) {
+    position.z += (gl_VertexID & 1) == 0 ? uMolecule.x : -uMolecule.x;
+    light = molecule(position, u, visible1) * visible1;
+  } else {
+    light = shade(aPsi, 1, u, visible1) * visible1;
+  }
   if (uMorph < 1.0) {
     vec3 light0 = shade(aPsi0, 0, u, visible0) * visible0;
     vec3 a = toSpherical(aPos0);
@@ -189,6 +241,12 @@ void main() {
     position = s.x * vec3(sin(s.y) * cos(s.z), sin(s.y) * sin(s.z), cos(s.y));
     light = mix(light0, light, uMorph);
   }
+
+  if (uScatter > 0.0) {
+    position = mix(position, dust(id, uScatterRadius), uScatter);
+    light *= 1.0 - 0.7 * uScatter;
+  }
+  if (uCollapse > 0.0) position = mix(position, uCollapseTo, uCollapse);
 
   bool cut = false;
   if (uCutMode == 1) cut = dot(uCut.xyz, position) > uCut.w;

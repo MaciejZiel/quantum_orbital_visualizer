@@ -36,4 +36,12 @@ describe("orbit camera matches the desktop camera", () => {
     camera.reset();
     expect(camera.zoom).toBe(START_ZOOM);
   });
+
+  it("fits the field of view across a portrait screen", () => {
+    const landscape = OrbitCamera.projectionMatrix(1280, 720);
+    const portrait = OrbitCamera.projectionMatrix(390, 844);
+    // Same horizontal reach (x scale) as a square view; vertical reach grows.
+    expect(portrait[0]).toBeCloseTo(OrbitCamera.projectionMatrix(800, 800)[0], 6);
+    expect(portrait[5]).toBeLessThan(landscape[5]);
+  });
 });

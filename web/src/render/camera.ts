@@ -7,12 +7,22 @@ export const FIELD_OF_VIEW = (50 * Math.PI) / 180;
 export const NEAR_PLANE = 0.1;
 export const FAR_PLANE = 40;
 export const MIN_ZOOM = 0.2;
-export const MAX_ZOOM = 2.0;
-// At this zoom the largest orbital in the UI (7s) still fits the view vertically.
-export const START_ZOOM = 1.25;
+export const MAX_ZOOM = 4.0;
+// Closer than the desktop app (1.25): the cloud is the page, so a 3d orbital fills most of the
+// height. 7s reaches past the edges at this zoom; scrolling out shows all of it.
+export const START_ZOOM = 1.9;
 export const MAX_PITCH = 1.35;
 
 type Mat4 = Float32Array;
+
+/**
+ * 1 / tan(half the vertical field of view). On a landscape view this is the desktop's 50
+ * degrees; on a portrait one the field widens so the 50 degrees fit across instead.
+ */
+export function focalLength(width: number, height: number): number {
+  const aspect = Math.max(width, 1) / Math.max(height, 1);
+  return Math.min(1, aspect) / Math.tan(FIELD_OF_VIEW / 2);
+}
 
 function multiply(a: Mat4, b: Mat4): Mat4 {
   const out = new Float32Array(16);
@@ -127,7 +137,7 @@ export class OrbitCamera {
 
   static projectionMatrix(width: number, height: number): Mat4 {
     const aspect = Math.max(width, 1) / Math.max(height, 1);
-    const f = 1 / Math.tan(FIELD_OF_VIEW / 2);
+    const f = focalLength(width, height);
     const near = NEAR_PLANE;
     const far = FAR_PLANE;
     return fromRows([
