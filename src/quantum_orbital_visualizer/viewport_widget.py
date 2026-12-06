@@ -190,7 +190,9 @@ class OrbitalViewport(QWidget):
 
     def apply_parameters(self, parameters: OrbitalParameters) -> None:
         resample = (
-            self._parameters is None or parameters.sampling_key() != self._parameters.sampling_key()
+            self._parameters is None
+            or self._sampled(parameters).sampling_key()
+            != self._sampled(self._parameters).sampling_key()
         )
         self._parameters = parameters
         if resample:
@@ -217,11 +219,15 @@ class OrbitalViewport(QWidget):
     def _active_widget(self) -> OrbitalRendererWidget | SoftwareOrbitalWidget:
         return self._gl_widget or self._software_widget
 
-    def _load_cloud(self) -> None:
-        count = self._parameters.particle_count
+    def _sampled(self, parameters: OrbitalParameters) -> OrbitalParameters:
+        """The parameters actually sampled: the software renderer caps the point count."""
         if self._gl_widget is None:
-            count = min(count, SOFTWARE_POINT_LIMIT)
-        cloud = sample_orbital_cloud(replace(self._parameters, particle_count=count))
+            count = min(parameters.particle_count, SOFTWARE_POINT_LIMIT)
+            return replace(parameters, particle_count=count)
+        return parameters
+
+    def _load_cloud(self) -> None:
+        cloud = sample_orbital_cloud(self._sampled(self._parameters))
         self._active_widget().set_cloud(cloud)
         self.renderer_changed.emit(self.description())
 

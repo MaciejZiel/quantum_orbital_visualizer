@@ -211,6 +211,7 @@ class OrbitalRendererWidget(OrbitInteraction, QOpenGLWidget):
         if self._program is not None:
             self._program.release()
             self._program = None
+        self._ctx.release()
         self.doneCurrent()
         self._ctx = None
         self._screen = None

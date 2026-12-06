@@ -15,7 +15,7 @@ class OrbitInteraction:
     """Mixin for a QWidget subclass that defines a `zoom_changed = Signal(float)`.
 
     Subclasses call `_init_interaction()` in `__init__` and implement `_camera_moved()`.
-    The animation timer runs only while auto-rotate is on and the widget is visible.
+    The animation timer runs only while auto-rotate is on and the widget is on screen.
     """
 
     def _init_interaction(self, camera: OrbitCamera | None, frame_interval_ms: int) -> None:
@@ -23,6 +23,7 @@ class OrbitInteraction:
         self._auto_rotate = True
         self._rotation_speed = math.radians(34 * 1.25)
         self._drag_mode: str | None = None
+        self._drag_button = Qt.MouseButton.NoButton
         self._drag_anchor: QPointF | None = None
         self._last_frame_time = time.perf_counter()
         self._animation_timer = QTimer(self)
@@ -65,6 +66,9 @@ class OrbitInteraction:
         self._sync_animation_timer()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self._drag_mode is not None:
+            event.accept()  # a second button during a drag changes nothing
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_mode = "orbit"
         elif event.button() in {Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton}:
@@ -72,6 +76,7 @@ class OrbitInteraction:
         else:
             super().mousePressEvent(event)
             return
+        self._drag_button = event.button()
         self._drag_anchor = event.position()
         self._sync_animation_timer()
         event.accept()
@@ -90,6 +95,10 @@ class OrbitInteraction:
         event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() != self._drag_button:
+            event.accept()
+            return
+        self._drag_button = Qt.MouseButton.NoButton
         self._drag_mode = None
         self._drag_anchor = None
         self._sync_animation_timer()
@@ -103,7 +112,12 @@ class OrbitInteraction:
         event.accept()
 
     def _sync_animation_timer(self) -> None:
-        should_run = self._auto_rotate and self._drag_mode is None and self.isVisible()
+        should_run = (
+            self._auto_rotate
+            and self._drag_mode is None
+            and self.isVisible()
+            and not self.window().isMinimized()
+        )
         if should_run and not self._animation_timer.isActive():
             self._last_frame_time = time.perf_counter()
             self._animation_timer.start()

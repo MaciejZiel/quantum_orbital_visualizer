@@ -12,7 +12,6 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Quantum Orbital Visualizer")
         self.resize(1460, 920)
-        self.setMinimumSize(1000, 720)
 
         root = QWidget()
         layout = QHBoxLayout(root)
@@ -105,7 +104,7 @@ QLabel {
     color: #f2eaff;
 }
 QComboBox, QSpinBox {
-    min-height: 30px;
+    min-height: 28px;
     border: 1px solid #3a2350;
     border-radius: 10px;
     background: #12081a;
