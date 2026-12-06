@@ -10,6 +10,7 @@ import { formatCount, signed } from "./ui/format";
 import { useMediaQuery } from "./ui/hooks";
 import { Figures, OrbitalName, OrbitalPanel, PhaseLegend, SuperpositionPanel, Transition, ViewSettings } from "./ui/Panels";
 import { Segmented } from "./ui/Segmented";
+import { BALMER_UPPER, balmerPair, STORY, StoryCard } from "./ui/Story";
 import type { TransitionFacts } from "./ui/transition";
 
 const EXPOSURE = 1.6;
@@ -17,7 +18,7 @@ const EXPOSURE = 1.6;
 function initialState(): AppState {
   const state = parseHash(window.location.hash);
   const params = new URLSearchParams(window.location.hash.slice(1));
-  // Phones get half the points unless the link says otherwise.
+  // Phones get a quarter of the points unless the link says otherwise.
   if (!params.has("pts") && window.matchMedia("(max-width: 700px)").matches) state.points = 500_000;
   return state;
 }
@@ -62,6 +63,12 @@ export function App() {
   const [glyphB, setGlyphB] = useState<HTMLDivElement | null>(null);
   const [slice, setSlice] = useState<HTMLDivElement | null>(null);
   const [insetLayer, setInsetLayer] = useState<HTMLCanvasElement | null>(null);
+  // The plate is the page: panels start tucked away at the edges and open on hover or click.
+  const [panelsOpen, setPanelsOpen] = useState(false);
+  const [story, setStory] = useState<number | null>(null);
+  const [balmer, setBalmer] = useState(0);
+  const storyRef = useRef(story);
+  storyRef.current = story;
 
   const update = useCallback((patch: Partial<AppState>) => setState((previous) => ({ ...previous, ...patch })), []);
 
@@ -73,7 +80,8 @@ export function App() {
       setError(caught instanceof RendererUnavailable ? caught.message : `The renderer failed to start: ${String(caught)}`);
       return;
     }
-    viewer.onEmissionEnd = (weight) => update({ weight });
+    // The tour's emissions play on its own state, not on the one the URL holds.
+    viewer.onEmissionEnd = (weight) => storyRef.current === null && update({ weight });
     viewerRef.current = viewer;
     return () => {
       viewer.dispose();
@@ -81,7 +89,14 @@ export function App() {
     };
   }, [update]);
 
-  const { mode, orbital, pair, z } = state;
+  const step = story !== null ? STORY[story] : null;
+  // biome-ignore lint: the step and line pick the patch
+  const shown: AppState = useMemo(
+    () => (step ? { ...state, ...step.state, ...(step.balmer ? { pair: balmerPair(BALMER_UPPER[balmer]) } : {}) } : state),
+    [state, step, balmer],
+  );
+  const reveal = step?.reveal === "few" ? 12 : step?.reveal === "all" ? shown.points : null;
+  const { mode, orbital, pair, z } = shown;
   const specKey = mode === "orbital" ? JSON.stringify([orbital, z]) : JSON.stringify([pair, z]);
   // biome-ignore lint: the key covers the inputs
   const spec = useMemo(() => (mode === "orbital" ? single(orbital, z) : superposition(pair[0], pair[1], 0.5, z)), [specKey]);
@@ -89,17 +104,40 @@ export function App() {
   useEffect(() => {
     const scene: Scene = {
       spec,
-      weight: state.weight,
-      seed: state.seed,
-      points: state.points,
-      cut: state.cut,
-      playing,
+      weight: shown.weight,
+      seed: shown.seed,
+      points: shown.points,
+      cut: shown.cut,
+      playing: playing || story !== null,
       autoRotate,
       reducedMotion,
       exposure: EXPOSURE,
+      reveal,
     };
     viewerRef.current?.setScene(scene);
-  }, [spec, state.weight, state.seed, state.points, state.cut, playing, autoRotate, reducedMotion]);
+  }, [spec, shown.weight, shown.seed, shown.points, shown.cut, playing, story, autoRotate, reducedMotion, reveal]);
+
+  // Tour steps with a photon: let the new cloud arrive, then decay. Balmer steps through its lines.
+  useEffect(() => {
+    if (!step?.emit) return;
+    const timer = window.setTimeout(() => viewerRef.current?.emit(true), 900);
+    const next = step.balmer && !reducedMotion ? window.setTimeout(() => setBalmer((b) => (b + 1) % BALMER_UPPER.length), 6500) : 0;
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(next);
+    };
+  }, [step, balmer, reducedMotion]);
+
+  const goToStep = (next: number) => {
+    setBalmer(0);
+    setStory(Math.max(0, Math.min(STORY.length - 1, next)));
+  };
+  const leaveStory = () => {
+    setStory(null);
+    setBalmer(0);
+  };
+  const measuring = status?.measurement ?? null;
+  const measure = () => viewerRef.current?.measure();
 
   useEffect(() => {
     viewerRef.current?.setInsets({ glyphs: [glyphA, glyphB], slice, layer: insetLayer });
@@ -140,6 +178,7 @@ export function App() {
       "=": () => viewer.nudge(0, 0, 1),
       "-": () => viewer.nudge(0, 0, -1),
       "0": () => viewer.resetView(),
+      m: () => viewer.measure(),
     };
     const action = handled[event.key];
     if (action) {
@@ -149,7 +188,7 @@ export function App() {
   };
 
   const onEmit = (facts: TransitionFacts) => {
-    const upperFirst = state.pair[0].n === facts.upper.n && state.pair[0].l === facts.upper.l && state.pair[0].m === facts.upper.m;
+    const upperFirst = shown.pair[0].n === facts.upper.n && shown.pair[0].l === facts.upper.l && shown.pair[0].m === facts.upper.m;
     viewerRef.current?.emit(upperFirst);
   };
 
@@ -157,7 +196,7 @@ export function App() {
   const sampling = status?.sampling ?? null;
   const done = sampling !== null && sampling.milliseconds !== null;
   const scaleLength = status && status.pixelsPerA0 > 0 ? niceLength(status.pixelsPerA0) : null;
-  const weight = status?.emitting ? status.weight : state.weight;
+  const weight = status?.emitting ? status.weight : shown.weight;
 
   const title =
     mode === "orbital" ? (
@@ -226,7 +265,10 @@ export function App() {
       quietLegend
       className="mode-switch"
       value={mode}
-      onChange={(next) => update({ mode: next })}
+      onChange={(next) => {
+        leaveStory();
+        update({ mode: next });
+      }}
       options={[
         { value: "orbital", label: "One orbital" },
         { value: "superposition", label: "Superposition" },
@@ -261,7 +303,33 @@ export function App() {
   );
 
   const figures = (
-    <Figures state={state} status={status} phase={phase} playing={playing} glyphRefs={[setGlyphA, setGlyphB]} sliceRef={setSlice} drawn={!error} />
+    <Figures state={shown} status={status} phase={phase} playing={playing} glyphRefs={[setGlyphA, setGlyphB]} sliceRef={setSlice} drawn={!error} />
+  );
+
+  const measureButton = (
+    <button
+      type="button"
+      className="button measure-button"
+      onClick={measure}
+      disabled={!done || measuring !== null || error !== null}
+      aria-keyshortcuts="M"
+      title="Draw one position from |ψ|² (M)"
+    >
+      Measure position
+    </button>
+  );
+
+  const measureLabel = measuring && measuring.phase !== "collapse" && (
+    <p className="measure-label" style={{ left: measuring.x, top: measuring.y }} data-phase={measuring.phase} role="status">
+      <span className="num">r = {measuring.rA0.toFixed(2)} a₀</span>
+      <span className="measure-note">one sample of |ψ|²</span>
+    </p>
+  );
+
+  const exploreButton = (
+    <button type="button" className="button explore-button" aria-pressed={story !== null} onClick={() => (story === null ? goToStep(0) : leaveStory())}>
+      {story === null ? "Explore" : "Leave the tour"}
+    </button>
   );
 
   const masthead = (
@@ -281,13 +349,15 @@ export function App() {
     </header>
   );
 
+  const storyCard = story !== null && <StoryCard step={story} balmer={balmer} onStep={goToStep} onClose={leaveStory} />;
+
   return (
-    <div className="app" data-mode={mode} data-compact={compact || undefined}>
+    <div className="app" data-mode={mode} data-compact={compact || undefined} data-story={story !== null || undefined}>
       <canvas
         ref={canvasRef}
         className="plate"
         tabIndex={0}
-        aria-label="Orbital view. Drag or use the arrow keys to turn it, Shift with arrows to pan, plus and minus to zoom, 0 to reset."
+        aria-label="Orbital view. Drag or use the arrow keys to turn it, Shift with arrows to pan, plus and minus to zoom, 0 to reset, M to measure a position."
         aria-describedby="figure-caption"
         onKeyDown={onCanvasKey}
       />
@@ -302,6 +372,7 @@ export function App() {
           </p>
         </div>
       )}
+      {measureLabel}
 
       {compact ? (
         <>
@@ -310,7 +381,12 @@ export function App() {
             {caption}
             {scaleBar}
           </div>
-          <section className="sheet" data-open={sheet.open || undefined} aria-label="Controls">
+          <div className="compact-actions">
+            {exploreButton}
+            {story === null && measureButton}
+          </div>
+          {storyCard}
+          <section className="sheet" data-open={sheet.open || undefined} aria-label="Controls" hidden={story !== null}>
             <div className="sheet-head">
               <button
                 type="button"
@@ -341,7 +417,7 @@ export function App() {
                 <>
                   {modeSwitch}
                   {panel}
-                  {mode === "superposition" && <Transition state={state} status={status} />}
+                  {mode === "superposition" && <Transition state={shown} status={status} />}
                   <h2 className="group-title">View</h2>
                   {viewSettings}
                 </>
@@ -354,30 +430,63 @@ export function App() {
           <canvas className="inset-layer" ref={setInsetLayer} aria-hidden="true" />
         </>
       ) : (
-        <div className="hud">
-          <div className="rail rail-left" data-inset-clip>
+        <div className="hud" data-panels={panelsOpen ? "open" : "closed"}>
+          <header className="topbar">
             {masthead}
-            <div className="controls">
+            <nav className="topnav" aria-label="Views">
+              {exploreButton}
               {modeSwitch}
-              {panel}
-              <details className="view-details">
-                <summary>
-                  View <span className="summary-hint">points, cut, Z, seed</span>
-                </summary>
-                {viewSettings}
-              </details>
-            </div>
-          </div>
-          <div className="rail rail-right" data-inset-clip>
-            <button type="button" className="button button-quiet about-button" aria-expanded={aboutOpen} onClick={() => setAboutOpen(true)}>
-              How this works
-            </button>
-            {mode === "superposition" && <Transition state={state} status={status} />}
-            {figures}
-          </div>
+              <button
+                type="button"
+                className="button button-quiet"
+                aria-pressed={panelsOpen}
+                onClick={() => setPanelsOpen((open) => !open)}
+                hidden={story !== null}
+              >
+                {panelsOpen ? "Hide panels" : "Pin panels"}
+              </button>
+              <button type="button" className="button button-quiet" aria-expanded={aboutOpen} onClick={() => setAboutOpen(true)}>
+                How this works
+              </button>
+            </nav>
+          </header>
+          {story === null ? (
+            <>
+              <div className="dock dock-left">
+                <button type="button" className="edge-tab" tabIndex={-1} aria-hidden="true" onClick={() => setPanelsOpen(true)}>
+                  State
+                </button>
+                <div className="rail rail-left" data-inset-clip>
+                  <div className="controls">
+                    {panel}
+                    <details className="view-details">
+                      <summary>
+                        View <span className="summary-hint">points, cut, Z, seed</span>
+                      </summary>
+                      {viewSettings}
+                    </details>
+                  </div>
+                </div>
+              </div>
+              <div className="dock dock-right">
+                <button type="button" className="edge-tab" tabIndex={-1} aria-hidden="true" onClick={() => setPanelsOpen(true)}>
+                  Figures
+                </button>
+                <div className="rail rail-right" data-inset-clip>
+                  {mode === "superposition" && <Transition state={shown} status={status} />}
+                  {figures}
+                </div>
+              </div>
+            </>
+          ) : (
+            storyCard
+          )}
           <footer className="bottom-bar">
             {caption}
-            {scaleBar}
+            <div className="bottom-center">
+              {story === null && measureButton}
+              {scaleBar}
+            </div>
             {metrics}
           </footer>
           <canvas className="inset-layer" ref={setInsetLayer} aria-hidden="true" />

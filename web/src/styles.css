@@ -154,16 +154,16 @@ output {
   margin-top: var(--s3);
 }
 
-/* Desktop HUD: two rails and a bottom bar over the plate. */
+/* Desktop HUD: a top bar, two rails tucked into the edges, and a bottom bar over the plate. */
 .hud {
   position: fixed;
   inset: 0;
   display: grid;
   grid-template-columns: var(--rail-left) 1fr var(--rail-right);
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   pointer-events: none;
 }
-/* Scrims keep text legible when a large orbital reaches under the rails. */
+/* Scrims keep text legible when a large orbital reaches under an open rail. */
 .hud::before,
 .hud::after {
   content: "";
@@ -172,6 +172,7 @@ output {
   bottom: 0;
   width: calc(var(--rail-left) + 72px);
   pointer-events: none;
+  transition: opacity 360ms var(--ease-out);
 }
 .hud::before {
   left: 0;
@@ -181,6 +182,87 @@ output {
   right: 0;
   width: calc(var(--rail-right) + 72px);
   background: linear-gradient(to left, rgba(11, 12, 14, 0.94) 0%, rgba(11, 12, 14, 0.78) 72%, rgba(11, 12, 14, 0) 100%);
+}
+.hud[data-panels="closed"]::before,
+.hud[data-panels="closed"]::after {
+  opacity: 0;
+}
+.hud[data-panels="closed"]:has(.dock-left:is(:hover, :focus-within))::before,
+.hud[data-panels="closed"]:has(.dock-right:is(:hover, :focus-within))::after,
+.app[data-story] .hud::before {
+  opacity: 1;
+}
+.app[data-story] .hud::after {
+  opacity: 0;
+}
+
+.topbar {
+  position: relative;
+  z-index: 1;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s5);
+  padding: var(--s5) var(--s6) 0;
+  pointer-events: none;
+}
+.topbar > * {
+  pointer-events: auto;
+}
+.topnav {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+.topnav .mode-switch .segment {
+  padding: 0 var(--s4);
+}
+
+.dock {
+  display: contents;
+}
+/* The tab a closed rail leaves at the edge of the screen. Hovering it peeks the rail. */
+.edge-tab {
+  position: fixed;
+  top: 50%;
+  z-index: 1;
+  writing-mode: vertical-rl;
+  padding: var(--s4) 6px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 0.8125rem;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  pointer-events: auto;
+  translate: 0 -50%;
+  transition:
+    opacity 240ms var(--ease-out),
+    color 160ms ease;
+}
+.dock-left .edge-tab {
+  left: 0;
+  border-left: 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  rotate: 180deg;
+}
+.dock-right .edge-tab {
+  right: 0;
+  border-right: 0;
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+.hud[data-panels="open"] .edge-tab,
+.dock:is(:hover, :focus-within) .edge-tab {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .edge-tab:hover {
+    color: var(--ink);
+  }
 }
 /* The linked figures are drawn here, above the panels, so nothing in the page dims them. */
 .inset-layer {
@@ -207,6 +289,21 @@ output {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  transition:
+    translate 420ms var(--ease-drawer),
+    opacity 300ms var(--ease-out);
+}
+.hud[data-panels="closed"] .rail-left {
+  translate: calc(-100% - 24px) 0;
+  opacity: 0;
+}
+.hud[data-panels="closed"] .rail-right {
+  translate: calc(100% + 24px) 0;
+  opacity: 0;
+}
+.hud[data-panels="closed"] .dock:is(:hover, :focus-within) .rail {
+  translate: 0 0;
+  opacity: 1;
 }
 /* A rail that overflows fades out at the bottom until it is scrolled to the end. */
 @supports (animation-timeline: scroll()) {
@@ -229,12 +326,12 @@ output {
 }
 .rail-left {
   grid-column: 1;
-  grid-row: 1;
-  padding: var(--s6) var(--s5) var(--s5) var(--s6);
+  grid-row: 2;
+  padding: var(--s4) var(--s5) var(--s5) var(--s6);
 }
 .rail-right {
   grid-column: 3;
-  grid-row: 1;
+  grid-row: 2;
   padding: var(--s5) var(--s6) var(--s5) var(--s4);
   display: flex;
   flex-direction: column;
@@ -248,7 +345,7 @@ output {
   position: relative;
   z-index: 1;
   grid-column: 1 / -1;
-  grid-row: 2;
+  grid-row: 3;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: end;
@@ -268,7 +365,7 @@ output {
 .state-title {
   font-family: var(--serif);
   font-weight: 500;
-  font-size: 2.75rem;
+  font-size: 2.5rem;
   line-height: 1.02;
   letter-spacing: -0.01em;
   color: var(--ink);
@@ -347,7 +444,6 @@ output {
 .controls {
   display: grid;
   gap: var(--s5);
-  margin-top: var(--s6);
 }
 .panel-body {
   display: grid;
@@ -1311,4 +1407,212 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 
 .nowrap {
   white-space: nowrap;
+}
+
+/* Bottom centre: the measurement action above the scale. */
+.bottom-center {
+  display: grid;
+  justify-items: center;
+  gap: var(--s3);
+}
+.measure-button {
+  height: 40px;
+  padding: 0 var(--s5);
+}
+
+/* A measured position: a label beside the marker, while it holds and fades. */
+.measure-label {
+  position: fixed;
+  z-index: 2;
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0 0 0 var(--s4);
+  translate: 10px -50%;
+  font-family: var(--serif);
+  font-size: 1.0625rem;
+  color: var(--ink);
+  pointer-events: none;
+  white-space: nowrap;
+  transition: opacity 600ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+  }
+}
+.measure-label[data-phase="spread"] {
+  opacity: 0;
+}
+.measure-note {
+  font-size: 0.875rem;
+  color: var(--ink-2);
+  font-style: italic;
+}
+
+/* Explore: the tour card sits on the left, the plate keeps the centre. */
+.story {
+  position: relative;
+  z-index: 1;
+  grid-column: 1;
+  grid-row: 2;
+  align-self: center;
+  display: grid;
+  gap: var(--s5);
+  padding: 0 var(--s5) 0 var(--s6);
+  pointer-events: auto;
+}
+.story-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.story-count {
+  font-size: 0.875rem;
+  color: var(--ink-3);
+}
+.story-close {
+  margin-right: calc(-1 * var(--s2));
+}
+.story-body {
+  display: grid;
+  gap: var(--s3);
+  min-height: 11.5rem;
+  align-content: start;
+}
+.story-body > * {
+  transition:
+    opacity 380ms var(--ease-out),
+    translate 480ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+.story-body > :nth-child(2) {
+  transition-delay: 60ms;
+}
+.story-body > :nth-child(3) {
+  transition-delay: 120ms;
+}
+.story-title {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 1.75rem;
+  line-height: 1.1;
+}
+.story-text {
+  font-family: var(--serif);
+  font-size: 1.1875rem;
+  line-height: 1.5;
+  color: var(--ink-2);
+  text-wrap: pretty;
+  max-width: 34ch;
+}
+.story-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.story-dots {
+  display: flex;
+  gap: 2px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.story-dot {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.story-dot::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rule-strong);
+  transition:
+    background-color 200ms ease,
+    scale 240ms var(--ease-out);
+}
+.story-dot[aria-current]::before {
+  background: var(--ink);
+  scale: 1.35;
+}
+@media (hover: hover) and (pointer: fine) {
+  .story-dot:hover::before {
+    background: var(--ink-3);
+  }
+}
+.balmer {
+  display: grid;
+  gap: var(--s1);
+  margin: var(--s2) 0 0;
+  max-width: 320px;
+}
+.balmer-axis {
+  width: 100%;
+  overflow: visible;
+}
+.balmer-rule {
+  stroke: var(--rule-strong);
+}
+.balmer-line {
+  opacity: 0.32;
+  transition: opacity 400ms var(--ease-out);
+}
+.balmer-line[data-active] {
+  opacity: 1;
+}
+.balmer-label {
+  font-size: 9px;
+  fill: var(--ink-3);
+  font-family: var(--sans);
+}
+.balmer-caption {
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+
+/* Compact: the tour and the two actions sit above the sheet. */
+.compact-actions {
+  position: fixed;
+  top: max(var(--s4), env(safe-area-inset-top));
+  right: var(--s5);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--s2);
+  z-index: 1;
+}
+.app[data-compact] .story {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: var(--s4) var(--s5) max(var(--s4), env(safe-area-inset-bottom));
+  gap: var(--s3);
+  background: var(--surface);
+  border-top: 1px solid var(--rule);
+  border-radius: 14px 14px 0 0;
+}
+.app[data-compact] .story-head {
+  display: none;
+}
+.app[data-compact] .story-body {
+  min-height: 8.5rem;
+}
+.app[data-compact] .story-title {
+  font-size: 1.375rem;
+}
+.app[data-compact] .story-text {
+  font-size: 1rem;
+}
+.app[data-compact][data-story] .compact-strip {
+  display: none;
 }
