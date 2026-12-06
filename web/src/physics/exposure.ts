@@ -61,29 +61,29 @@ export function percentile(values: ArrayLike<number>, q: number): number {
 /**
  * Points per scene unit squared in the densest cells of the cloud's three axis projections
  * (99.9th percentile of each 2D histogram, largest of the three). `points` holds
- * x, y, z, colour per point; only the first `count` points are read.
+ * `stride` floats per point, x, y, z first; only the first `count` points are read.
  */
-export function peakSurfaceDensity(points: Float32Array, count: number): number {
+export function peakSurfaceDensity(points: Float32Array, count: number, stride: number): number {
   if (count === 0) return 1;
   const absolute = new Float64Array(count * 3);
   for (let i = 0; i < count; i++) {
-    absolute[i * 3] = Math.abs(points[i * 4]);
-    absolute[i * 3 + 1] = Math.abs(points[i * 4 + 1]);
-    absolute[i * 3 + 2] = Math.abs(points[i * 4 + 2]);
+    absolute[i * 3] = Math.abs(points[i * stride]);
+    absolute[i * 3 + 1] = Math.abs(points[i * stride + 1]);
+    absolute[i * 3 + 2] = Math.abs(points[i * stride + 2]);
   }
   // numpy computes this percentile of a float32 array in float32.
   const extent = Math.max(Math.fround(percentile(absolute, 99.9)), CELL);
   let cell = CELL;
   let peakCount = 0;
   for (let attempt = 0; attempt < 3; attempt++) {
-    peakCount = peakCount3(points, count, extent, cell);
+    peakCount = peakCount3(points, count, stride, extent, cell);
     if (peakCount >= MIN_PEAK_COUNT) break;
     cell *= Math.sqrt(MIN_PEAK_COUNT / Math.max(peakCount, 1));
   }
   return Math.max(peakCount, 1) / cell ** 2;
 }
 
-function peakCount3(points: Float32Array, count: number, extent: number, cell: number): number {
+function peakCount3(points: Float32Array, count: number, stride: number, extent: number, cell: number): number {
   const bins = Math.ceil((2 * extent) / cell);
   // numpy.linspace(-bins * cell / 2, bins * cell / 2, bins + 1)
   const start = (-bins * cell) / 2;
@@ -111,8 +111,8 @@ function peakCount3(points: Float32Array, count: number, extent: number, cell: n
   ]) {
     counts.fill(0);
     for (let i = 0; i < count; i++) {
-      const ia = binOf(points[i * 4 + a]);
-      const ib = binOf(points[i * 4 + b]);
+      const ia = binOf(points[i * stride + a]);
+      const ib = binOf(points[i * stride + b]);
       if (ia >= 0 && ib >= 0) counts[ia * bins + ib] += 1;
     }
     peak = Math.max(peak, percentile(counts, 99.9));
