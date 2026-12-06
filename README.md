@@ -5,9 +5,9 @@ drawn at random from |ψ<sub>nlm</sub>|², so dense regions are where the electr
 to be and the gaps are the nodes. Pick n, l and m (or a preset), and the cloud is resampled;
 drag to orbit around it.
 
-![Rotating 2p z, 3d z², 3d xz, 4f z³ and 5d z² clouds](docs/orbitals.gif)
+![Rotating 2s, 3d z², 3d xz and 4f z³ clouds, orange where ψ > 0 and blue where ψ < 0](docs/orbitals.gif)
 
-![The app showing the 7s orbital with its six radial nodes](docs/screenshot.jpg)
+![The app showing 3d xz: two orange and two blue lobes, with the control panel on the left](docs/screenshot.jpg)
 
 ## How the sampling works
 
@@ -23,8 +23,17 @@ Each density is tabulated on a grid (8192 points for r, 4096 for θ and φ), tur
 cumulative distribution, and inverted with `np.interp` against uniform random numbers.
 That is `orbital_sampler.py`; 120k points take 50–150 ms on my laptop depending on load.
 
-Colour and point size come from |ψ|² evaluated at each sampled point, on a ramp from violet
-(sparse) through coral to pale yellow (dense).
+Colour shows the sign of ψ at each point: orange where it is positive, blue where it is
+negative, so you can see which lobes have opposite phase and where 2s flips sign across its
+node. Lightness comes from |ψ|², relative to the 90th percentile of the cloud. The legend in
+the panel says the same. The real Y<sub>lm</sub> are written without the Condon–Shortley
+(−1)<sup>m</sup>, so p<sub>x</sub> is positive on +x, d<sub>xz</sub> on the +x+z side, and
+so on.
+
+Both renderers add points on top of each other, so a fixed brightness per point would wash
+out compact orbitals and leave large ones dim. `exposure.py` bins the cloud on the three axis
+planes and takes the densest cell (99.9th percentile); each renderer sets the per-point
+brightness so that cell lands just under white.
 
 ## What the tests check
 
@@ -37,7 +46,9 @@ The tests compare the sampler with results that have closed forms (lengths in Bo
   match their textbook formulas,
 - p<sub>x</sub>, p<sub>y</sub>, p<sub>z</sub> lie along their axes, and d<sub>xy</sub> is
   d<sub>x²−y²</sub> turned by 45°,
-- brightness follows the density for m < 0 as well as m > 0 (it used to be inverted),
+- lightness follows the density for m < 0 as well as m > 0 (it used to be inverted),
+- hue matches the sign of ψ, including the change across the 2s node,
+- the brightest pixels of the software image stay below white for 1s, 3d and 7s,
 - invalid (n, l, m) such as l = n or |m| > l raise a `ValueError`,
 - presets set the right state from any starting state, and the point slider waits until
   you stop dragging before it resamples.
@@ -64,8 +75,9 @@ uv run qov
 Wayland plugin first and falls back to xcb if Qt cannot open a window there.
 
 The app draws with OpenGL 3.3 (ModernGL point sprites, additive blending). If it cannot
-get a context, it switches to a NumPy rasteriser that draws at most 12k points, and the
-panel says so and why. `QOV_FORCE_SOFTWARE=1` starts in the software renderer.
+get a context, it switches to a NumPy rasteriser that draws at most 12k points. The bottom
+of the panel names the renderer and point count ("OpenGL · 120k points"); its tooltip shows
+the GPU or, for the fallback, why OpenGL was not used. `QOV_FORCE_SOFTWARE=1` starts in the software renderer.
 
 Controls: left drag orbits, right or middle drag pans, the wheel zooms. "New seed" draws a
 different sample of the same state.
@@ -90,6 +102,7 @@ different sample of the same state.
 ```text
 src/quantum_orbital_visualizer/
   orbital_sampler.py    R_nl, Y_lm, inverse-CDF sampling, colours
+  exposure.py           Peak projected density, used to set brightness
   orbital_parameters.py State dataclass and presets
   camera.py             Orbit camera shared by both renderers
   interaction.py        Mouse orbit/pan/zoom and auto-rotation
@@ -97,6 +110,7 @@ src/quantum_orbital_visualizer/
   viewport_widget.py    Renderer choice, software rasteriser, fallback
   control_panel.py      Quantum numbers, presets, view and appearance controls
   main_window.py        Window layout and styles
+  icons/                Spin box and combo box arrows
 run_qov.py              Launcher for running from a checkout
 tests/                  Physics, sampler, camera, widget and launcher tests
 ```
