@@ -16,6 +16,7 @@ from unittest import mock
 import numpy as np
 
 from quantum_orbital_visualizer import orbital_sampler as sampler
+from quantum_orbital_visualizer.camera import OrbitCamera
 from quantum_orbital_visualizer.exposure import peak_surface_density
 from quantum_orbital_visualizer.orbital_parameters import PRESET_STATES, OrbitalParameters
 
@@ -168,6 +169,35 @@ def cloud_cases() -> list[dict]:
     return cases
 
 
+def camera_cases() -> list[dict]:
+    cameras = [
+        OrbitCamera(),
+        OrbitCamera(yaw=1.1, pitch=0.6, pan_x=0.3, pan_y=-0.2, zoom=0.5),
+        OrbitCamera(yaw=-2.4, pitch=-1.2, zoom=2.0),
+    ]
+    points = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.3, -0.5, 0.9]])
+    cases = []
+    for camera in cameras:
+        xy, visible, depth = camera.project(points.astype(np.float32), 1280, 720)
+        cases.append(
+            {
+                "yaw": camera.yaw,
+                "pitch": camera.pitch,
+                "panX": camera.pan_x,
+                "panY": camera.pan_y,
+                "zoom": camera.zoom,
+                "model": floats(camera.model_matrix()),
+                "view": floats(camera.view_matrix()),
+                "projection": floats(OrbitCamera.projection_matrix(1280, 720)),
+                "points": [floats(p) for p in points],
+                "pixels": [floats(p) for p in xy],
+                "depth": floats(depth),
+                "visible": [bool(v) for v in visible],
+            }
+        )
+    return cases
+
+
 def main() -> None:
     golden = {
         "source": "quantum_orbital_visualizer (Python), web/scripts/make_fixtures.py",
@@ -186,6 +216,7 @@ def main() -> None:
             "negative": sampler.NEGATIVE_COLORS.tolist(),
         },
         "clouds": cloud_cases(),
+        "cameras": camera_cases(),
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(golden, separators=(",", ":")) + "\n", encoding="utf-8")
