@@ -123,11 +123,16 @@ def test_real_spherical_harmonics_match_closed_forms() -> None:
         (2, 0): math.sqrt(5.0 / (16.0 * math.pi)) * (3.0 * cos_theta**2 - 1.0),
         (2, 1): math.sqrt(15.0 / (4.0 * math.pi)) * sin_theta * cos_theta * np.cos(phi),
         (2, -2): math.sqrt(15.0 / (16.0 * math.pi)) * sin_theta**2 * np.sin(2.0 * phi),
+        (2, 2): math.sqrt(15.0 / (16.0 * math.pi)) * sin_theta**2 * np.cos(2.0 * phi),
+        (3, 1): math.sqrt(21.0 / (32.0 * math.pi))
+        * sin_theta
+        * (5.0 * cos_theta**2 - 1.0)
+        * np.cos(phi),
     }
     for (l, m), expected in cases.items():
+        # Without the Condon-Shortley phase, as in chemistry tables: p_x is positive along +x.
         actual = real_spherical_harmonic(l, m, cos_theta, phi)
-        # The overall sign is a convention; the shape and normalisation are not.
-        assert np.allclose(np.abs(actual), np.abs(expected), atol=1e-12), (l, m)
+        assert np.allclose(actual, expected, atol=1e-12), (l, m)
 
 
 @pytest.mark.parametrize(

@@ -69,9 +69,13 @@ def radial_wavefunction(n: int, l: int, r: np.ndarray, z: int = 1) -> np.ndarray
 
 
 def real_spherical_harmonic(l: int, m: int, cos_theta: np.ndarray, phi: np.ndarray) -> np.ndarray:
-    """Normalised real spherical harmonic Y_lm."""
+    """Normalised real spherical harmonic Y_lm.
+
+    Uses the chemistry sign convention (no Condon-Shortley phase), so p_x is positive
+    along +x and d_xz is positive where x and z are both positive.
+    """
     abs_m = abs(m)
-    norm = math.sqrt(
+    norm = (-1) ** abs_m * math.sqrt(
         (2 * l + 1) / (4.0 * math.pi) * math.factorial(l - abs_m) / math.factorial(l + abs_m)
     )
     legendre = _associated_legendre(l, abs_m, np.asarray(cos_theta, dtype=np.float64))
