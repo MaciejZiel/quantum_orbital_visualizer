@@ -310,6 +310,8 @@ interface FiguresProps {
   playing: boolean;
   glyphRefs: ((element: HTMLDivElement | null) => void)[];
   sliceRef: (element: HTMLDivElement | null) => void;
+  /** False when WebGL2 is missing: the glyphs and the slice cannot be drawn. */
+  drawn: boolean;
 }
 
 const SLICE_NAMES: Record<CutMode, string> = {
@@ -320,7 +322,7 @@ const SLICE_NAMES: Record<CutMode, string> = {
   yz: "the yz plane",
 };
 
-export function Figures({ state, status, phase, playing, glyphRefs, sliceRef }: FiguresProps) {
+export function Figures({ state, status, phase, playing, glyphRefs, sliceRef, drawn }: FiguresProps) {
   const states = state.mode === "orbital" ? [state.orbital] : state.pair;
   const rMax = Math.max(...states.map((s) => radialExtent(s.n, s.l, state.z))) * 1.05;
   const histogram = state.mode === "orbital" && status?.histogram && status.histogram.total > 0 ? status.histogram : null;
@@ -342,7 +344,7 @@ export function Figures({ state, status, phase, playing, glyphRefs, sliceRef }: 
           {histogram ? " Bars: radii of the sampled points. Dots: radial nodes." : " Dots: radial nodes."}
         </figcaption>
       </figure>
-      {states.length === 2 ? (
+      {!drawn ? null : states.length === 2 ? (
         <figure className="figure">
           <div className="figure-trio">
             {states.map((s, i) => (
@@ -359,13 +361,13 @@ export function Figures({ state, status, phase, playing, glyphRefs, sliceRef }: 
           <figure className="figure">
             <div className="inset" ref={glyphRefs[0]} aria-label={`Angular part of ${orbitalLabel(states[0].n, states[0].l, states[0].m)}`} role="img" />
             <figcaption>
-              <b>Fig. 3</b> Angular part |<i>Y</i>|, coloured by its sign. Turns with the view.
+              <b>Fig. 3</b> Angular part |<i>Y</i>| by sign. Turns with the view.
             </figcaption>
           </figure>
           <figure className="figure">
             <div className="inset" ref={sliceRef} role="img" aria-label={`psi on ${SLICE_NAMES[state.cut]}`} />
             <figcaption>
-              <b>Fig. 4</b> ψ on {SLICE_NAMES[state.cut]}. Light lines: ψ = 0, the nodes.
+              <b>Fig. 4</b> ψ on {SLICE_NAMES[state.cut]}. Lines: nodes.
             </figcaption>
           </figure>
         </div>

@@ -259,7 +259,7 @@ export function App() {
   );
 
   const figures = (
-    <Figures state={state} status={status} phase={phase} playing={playing} glyphRefs={[setGlyphA, setGlyphB]} sliceRef={setSlice} />
+    <Figures state={state} status={status} phase={phase} playing={playing} glyphRefs={[setGlyphA, setGlyphB]} sliceRef={setSlice} drawn={!error} />
   );
 
   const masthead = (
@@ -295,8 +295,8 @@ export function App() {
           <p>{error}</p>
           <p>
             The page needs WebGL2. It works in current Chrome, Edge, Firefox and Safari; if yours is one of those, turn
-            on hardware acceleration in its settings and reload. The figures on the right still work, and the desktop
-            app in the repository has a software renderer.
+            on hardware acceleration in its settings and reload. The radial plot (Fig. 2) still works, and the
+            desktop app in the repository has a software renderer.
           </p>
         </div>
       )}

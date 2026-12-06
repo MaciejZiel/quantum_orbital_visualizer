@@ -580,6 +580,24 @@ output {
     border-color: transparent;
     color: var(--ink);
   }
+  .icon-button:hover:not(:disabled) {
+    background: #1d2025;
+    border-color: #4a5058;
+  }
+  .pair-tab:hover:not([aria-expanded="true"]) {
+    border-color: var(--rule-strong);
+    background: var(--surface);
+  }
+  .sheet-tab:hover:not([aria-selected="true"]) {
+    color: var(--ink);
+    border-color: var(--rule-strong);
+  }
+  .view-details summary:hover .summary-hint {
+    color: var(--ink-2);
+  }
+  .view-details summary:hover::before {
+    border-color: var(--ink);
+  }
 }
 .button-row {
   display: flex;
@@ -895,7 +913,9 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   border-right: 1.5px solid var(--ink-2);
   border-bottom: 1.5px solid var(--ink-2);
   transform: translateY(-2px) rotate(-45deg);
-  transition: transform 200ms var(--ease-out);
+  transition:
+    transform 200ms var(--ease-out),
+    border-color 160ms ease;
   align-self: center;
 }
 .view-details[open] summary::before {
@@ -904,6 +924,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 .summary-hint {
   font-weight: 400;
   color: var(--ink-3);
+  transition: color 160ms ease;
   font-size: 0.875rem;
 }
 .view-details .view-settings {
@@ -930,6 +951,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 }
 .figure {
   display: grid;
+  align-content: start;
   gap: var(--s2);
 }
 .figure figcaption {
