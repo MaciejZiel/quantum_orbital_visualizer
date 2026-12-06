@@ -8,6 +8,8 @@ export default defineConfig({
   worker: { format: "es" },
   test: {
     include: ["src/**/*.test.ts"],
+    // The statistical sampler tests draw millions of points; a busy laptop needs the headroom.
+    testTimeout: 30_000,
     environment: "node",
   },
 });

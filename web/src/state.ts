@@ -17,7 +17,7 @@ export interface AppState {
   cut: CutMode;
 }
 
-export const POINT_OPTIONS = [250_000, 500_000, 1_000_000, 2_000_000] as const;
+export const POINT_OPTIONS = [500_000, 1_000_000, 2_000_000, 4_000_000] as const;
 const CUTS: readonly CutMode[] = ["off", "facing", "xy", "xz", "yz"];
 
 export const DEFAULT_STATE: AppState = {
@@ -31,7 +31,7 @@ export const DEFAULT_STATE: AppState = {
   weight: 0.5,
   z: 1,
   seed: 7,
-  points: 1_000_000,
+  points: 2_000_000,
   cut: "off",
 };
 

@@ -8,9 +8,9 @@ describe("URL hash state", () => {
   });
 
   it("round-trips an orbital view", () => {
-    const state: AppState = { ...DEFAULT_STATE, orbital: { n: 5, l: 3, m: -2 }, z: 2, seed: 42, points: 2_000_000, cut: "xz" };
+    const state: AppState = { ...DEFAULT_STATE, orbital: { n: 5, l: 3, m: -2 }, z: 2, seed: 42, points: 4_000_000, cut: "xz" };
     const hash = serializeHash(state);
-    expect(hash).toBe("o=5,3,-2&z=2&seed=42&pts=2000000&cut=xz");
+    expect(hash).toBe("o=5,3,-2&z=2&seed=42&pts=4000000&cut=xz");
     expect(parseHash(`#${hash}`)).toEqual(state);
   });
 
@@ -45,6 +45,7 @@ describe("URL hash state", () => {
 
   it("snaps the point count to the nearest offered size", () => {
     expect(parseHash("pts=900000").points).toBe(1_000_000);
-    expect(parseHash("pts=300000").points).toBe(250_000);
+    expect(parseHash("pts=300000").points).toBe(500_000);
+    expect(parseHash("pts=9000000").points).toBe(4_000_000);
   });
 });
