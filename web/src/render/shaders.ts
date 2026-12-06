@@ -1,0 +1,289 @@
+// GLSL ES 3.00 sources. PHASE_COLOR mirrors pointColor() in physics/sampler.ts and PSI mirrors
+// the R_nl * Y_lm code in physics/orbital.ts; the TypeScript versions are the tested ones.
+
+const PHASE_COLOR = /* glsl */ `
+const vec3 POS_DIM = vec3(0.40, 0.16, 0.02);
+const vec3 POS_BRIGHT = vec3(1.00, 0.70, 0.32);
+const vec3 NEG_DIM = vec3(0.04, 0.16, 0.42);
+const vec3 NEG_BRIGHT = vec3(0.42, 0.72, 1.00);
+
+vec3 toLinear(vec3 c) {
+  return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+}
+vec3 toGamma(vec3 c) {
+  c = max(c, 0.0);
+  return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+vec3 rgbToOklab(vec3 c) {
+  vec3 lin = toLinear(c);
+  vec3 lms = vec3(
+    dot(lin, vec3(0.4122214708, 0.5363325363, 0.0514459929)),
+    dot(lin, vec3(0.2119034982, 0.6806995451, 0.1073969566)),
+    dot(lin, vec3(0.0883024619, 0.2817188376, 0.6299787005)));
+  lms = pow(max(lms, 0.0), vec3(1.0 / 3.0));
+  return vec3(
+    dot(lms, vec3(0.2104542553, 0.7936177850, -0.0040720468)),
+    dot(lms, vec3(1.9779984951, -2.4285922050, 0.4505937099)),
+    dot(lms, vec3(0.0259040371, 0.7827717662, -0.8086757660)));
+}
+vec3 oklabToLinear(vec3 c) {
+  vec3 lms = vec3(
+    c.x + 0.3963377774 * c.y + 0.2158037573 * c.z,
+    c.x - 0.1055613458 * c.y - 0.0638541728 * c.z,
+    c.x - 0.0894841775 * c.y - 1.2914855480 * c.z);
+  lms = lms * lms * lms;
+  return max(vec3(
+    dot(lms, vec3(4.0767416621, -3.3077115913, 0.2309699292)),
+    dot(lms, vec3(-1.2684380046, 2.6097574011, -0.3413193965)),
+    dot(lms, vec3(-0.0041960863, -0.7034186147, 1.7076147010))), 0.0);
+}
+vec3 turn(vec3 lab, float angle) {
+  float c = cos(angle), s = sin(angle);
+  return vec3(lab.x, lab.y * c - lab.z * s, lab.y * s + lab.z * c);
+}
+// Linear-light colour of psi = re + i im; lightness = sqrt(|psi|^2 / reference) clipped to 1.
+vec3 phaseColor(float re, float im, float reference) {
+  float lightness = sqrt(clamp((re * re + im * im) / reference, 0.0, 1.0));
+  vec3 warm = mix(POS_DIM, POS_BRIGHT, lightness);
+  vec3 cool = mix(NEG_DIM, NEG_BRIGHT, lightness);
+  if (im == 0.0) return toLinear(re >= 0.0 ? warm : cool);
+  float angle = atan(im, re);
+  vec3 a = turn(rgbToOklab(warm), angle);
+  vec3 b = turn(rgbToOklab(cool), angle - 3.14159265);
+  return oklabToLinear(mix(a, b, 0.5 - 0.5 * cos(angle)));
+}
+`;
+
+export const PSI = /* glsl */ `
+struct State {
+  float radialNorm;
+  float angularNorm;
+  float rhoPerR;
+  int l;
+  int m;
+  int k;
+};
+float laguerre(int k, float alpha, float x) {
+  if (k == 0) return 1.0;
+  float p0 = 1.0, p1 = 1.0 + alpha - x;
+  for (int i = 2; i <= k; i++) {
+    float fi = float(i);
+    float p2 = ((2.0 * fi - 1.0 + alpha - x) * p1 - (fi - 1.0 + alpha) * p0) / fi;
+    p0 = p1; p1 = p2;
+  }
+  return p1;
+}
+float legendre(int l, int m, float x) {
+  float pmm = 1.0;
+  if (m > 0) {
+    float root = sqrt(clamp(1.0 - x * x, 0.0, 1.0));
+    for (int f = 1; f <= m; f++) pmm *= -(2.0 * float(f) - 1.0) * root;
+  }
+  if (l == m) return pmm;
+  float p0 = pmm, p1 = x * (2.0 * float(m) + 1.0) * pmm;
+  for (int c = m + 2; c <= l; c++) {
+    float fc = float(c);
+    float p2 = ((2.0 * fc - 1.0) * x * p1 - (fc + float(m) - 1.0) * p0) / (fc - float(m));
+    p0 = p1; p1 = p2;
+  }
+  return p1;
+}
+float radialPart(State s, float r) {
+  float rho = s.rhoPerR * r;
+  float power = 1.0;
+  for (int i = 0; i < s.l; i++) power *= rho;
+  return s.radialNorm * exp(-0.5 * rho) * power * laguerre(s.k, float(2 * s.l + 1), rho);
+}
+float angularPart(State s, vec3 dir) {
+  int absM = s.m < 0 ? -s.m : s.m;
+  float value = s.angularNorm * legendre(s.l, absM, dir.z);
+  if (s.m != 0) {
+    float phi = atan(dir.y, dir.x);
+    value *= s.m > 0 ? cos(float(s.m) * phi) : sin(float(-s.m) * phi);
+  }
+  return value;
+}
+// psi at p, in a0.
+float psi(State s, vec3 p) {
+  float r = length(p);
+  return radialPart(s, r) * angularPart(s, p / max(r, 1e-12));
+}
+`;
+
+const HASH = /* glsl */ `
+float hash01(uint x) {
+  x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
+  return float(x) * (1.0 / 4294967296.0);
+}
+`;
+
+/**
+ * Point sprites. Attributes 0-1 are the current cloud, 2-3 the previous one; uMorph moves
+ * each point from its old position to its new one in spherical coordinates, so it slides
+ * from its quantile in the old distribution to the same quantile in the new one.
+ */
+export const POINTS_VERTEX = /* glsl */ `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aPsi;
+layout(location = 2) in vec3 aPos0;
+layout(location = 3) in vec2 aPsi0;
+
+uniform mat4 uModelView;
+uniform mat4 uProjection;
+uniform float uMorph;
+uniform float uPointScale;
+uniform float uDepthCue;
+uniform float uDistance;
+uniform int uCutMode;      // 0 none, 1 hide the side the normal points to, 2 thin slab
+uniform vec4 uCut;         // plane: normal (scene axes), offset
+uniform float uSlab;
+
+// Per cloud: [0] previous, [1] current.
+uniform vec2 uAmp[2];
+uniform float uRef[2];
+uniform float uProposal[2];
+uniform float uPhase[2];
+uniform float uGain[2];
+
+out vec3 vLight;
+
+${HASH}
+${PHASE_COLOR}
+
+vec3 shade(vec2 psiPair, int i, float u, out float visible) {
+  float re = uAmp[i].x * psiPair.x + uAmp[i].y * psiPair.y * cos(uPhase[i]);
+  float im = -uAmp[i].y * psiPair.y * sin(uPhase[i]);
+  visible = 1.0;
+  if (uProposal[i] > 1.5) {
+    float mixture = uAmp[i].x * uAmp[i].x * psiPair.x * psiPair.x
+                  + uAmp[i].y * uAmp[i].y * psiPair.y * psiPair.y;
+    float w = mixture > 0.0 ? (re * re + im * im) / (uProposal[i] * mixture) : 0.0;
+    // Keep the point with probability w; the ramp makes points fade instead of pop.
+    visible = clamp((w - u) / 0.06 + 0.5, 0.0, 1.0);
+  }
+  return phaseColor(re, im, uRef[i]) * uGain[i];
+}
+
+vec3 toSpherical(vec3 p) {
+  float r = length(p);
+  return vec3(r, r > 0.0 ? acos(clamp(p.z / r, -1.0, 1.0)) : 0.0, atan(p.y, p.x));
+}
+
+void main() {
+  float u = hash01(uint(gl_VertexID));
+  float visible1, visible0 = 0.0;
+  vec3 light = shade(aPsi, 1, u, visible1) * visible1;
+  vec3 position = aPos;
+  if (uMorph < 1.0) {
+    vec3 light0 = shade(aPsi0, 0, u, visible0) * visible0;
+    vec3 a = toSpherical(aPos0);
+    vec3 b = toSpherical(aPos);
+    float dPhi = b.z - a.z;
+    dPhi -= 6.28318531 * floor((dPhi + 3.14159265) / 6.28318531);
+    vec3 s = vec3(mix(a.x, b.x, uMorph), mix(a.y, b.y, uMorph), a.z + dPhi * uMorph);
+    position = s.x * vec3(sin(s.y) * cos(s.z), sin(s.y) * sin(s.z), cos(s.y));
+    light = mix(light0, light, uMorph);
+  }
+
+  bool cut = false;
+  if (uCutMode == 1) cut = dot(uCut.xyz, position) > uCut.w;
+  else if (uCutMode == 2) cut = abs(dot(uCut.xyz, position) - uCut.w) > uSlab;
+
+  vec4 view = uModelView * vec4(position, 1.0);
+  gl_Position = cut ? vec4(2.0, 2.0, 2.0, 1.0) : uProjection * view;
+  float size = uPointScale / max(0.6, -view.z);
+  gl_PointSize = cut || dot(light, light) == 0.0 ? 0.0 : max(1.0, size);
+  // A sprite clamped up to 1 px covers more area than the gain assumes; dim it to match.
+  float energy = min(1.0, size * size);
+  // Nearer points a little brighter, farther a little dimmer: depth without fog.
+  float cue = exp(-uDepthCue * (-view.z - uDistance));
+  vLight = light * energy * cue;
+}
+`;
+
+export const POINTS_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 vLight;
+out vec4 outColor;
+void main() {
+  vec2 c = gl_PointCoord - 0.5;
+  float falloff = smoothstep(0.25, 0.0, dot(c, c));
+  outColor = vec4(vLight * falloff, 1.0);
+}
+`;
+
+export const FULLSCREEN_VERTEX = /* glsl */ `#version 300 es
+out vec2 vUv;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vUv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+
+/** 4-tap box downsample (bilinear taps cover 4x4 texels). */
+export const DOWNSAMPLE_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+uniform sampler2D uSource;
+uniform vec2 uTexel;
+in vec2 vUv;
+out vec4 outColor;
+void main() {
+  vec3 c = texture(uSource, vUv + uTexel * vec2(-1.0, -1.0)).rgb
+         + texture(uSource, vUv + uTexel * vec2(1.0, -1.0)).rgb
+         + texture(uSource, vUv + uTexel * vec2(-1.0, 1.0)).rgb
+         + texture(uSource, vUv + uTexel * vec2(1.0, 1.0)).rgb;
+  outColor = vec4(c * 0.25, 1.0);
+}
+`;
+
+/** Separable 9-tap Gaussian with linear-sampling offsets. */
+export const BLUR_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+uniform sampler2D uSource;
+uniform vec2 uStep;
+in vec2 vUv;
+out vec4 outColor;
+void main() {
+  vec3 c = texture(uSource, vUv).rgb * 0.2270270270;
+  c += texture(uSource, vUv + uStep * 1.3846153846).rgb * 0.3162162162;
+  c += texture(uSource, vUv - uStep * 1.3846153846).rgb * 0.3162162162;
+  c += texture(uSource, vUv + uStep * 3.2307692308).rgb * 0.0702702703;
+  c += texture(uSource, vUv - uStep * 3.2307692308).rgb * 0.0702702703;
+  outColor = vec4(c, 1.0);
+}
+`;
+
+/**
+ * Tone mapping: 1 - exp(-x), the response of photographic film, applied per channel, so a
+ * dense orange core goes to yellow and then white instead of clipping flat. The bloom adds a
+ * little of the blurred light back, the way bright light scatters in a lens.
+ */
+export const COMPOSITE_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+uniform sampler2D uLight;
+uniform sampler2D uBloom;
+uniform float uBloomStrength;
+uniform float uExposure;
+uniform vec3 uBackground;
+in vec2 vUv;
+out vec4 outColor;
+${HASH}
+vec3 toGamma(vec3 c) {
+  c = max(c, 0.0);
+  return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+void main() {
+  vec3 light = texture(uLight, vUv).rgb + uBloomStrength * texture(uBloom, vUv).rgb;
+  vec3 mapped = 1.0 - exp(-light * uExposure);
+  vec3 color = 1.0 - (1.0 - uBackground) * (1.0 - toGamma(mapped));
+  // Half an 8-bit step of noise, so dark gradients do not band.
+  uvec2 p = uvec2(gl_FragCoord.xy);
+  float noise = hash01(p.x * 1973u + p.y * 9277u) - 0.5;
+  outColor = vec4(color + noise / 255.0, 1.0);
+}
+`;
+
+export { PHASE_COLOR, HASH };
