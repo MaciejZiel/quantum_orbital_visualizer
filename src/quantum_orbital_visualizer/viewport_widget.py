@@ -141,12 +141,12 @@ class OrbitalViewport(QWidget):
     """Picks a renderer, samples the cloud once per state and falls back to software."""
 
     zoom_changed = Signal(float)
-    renderer_changed = Signal(str)
+    renderer_changed = Signal(str, str)
 
     def __init__(self, parent: QWidget | None = None, backend: str | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("viewport")
-        self.setMinimumSize(640, 520)
+        self.setMinimumSize(360, 300)
 
         self._camera = OrbitCamera()
         self._parameters: OrbitalParameters | None = None
@@ -180,18 +180,22 @@ class OrbitalViewport(QWidget):
     def backend(self) -> str:
         return "gl" if self._gl_widget is not None else "software"
 
-    def description(self) -> str:
+    def description(self) -> tuple[str, str]:
+        """A short label and a longer detail (shown as its tooltip)."""
         if self._parameters is None:
-            return ""
+            return "", ""
         requested = self._parameters.particle_count
         if self._gl_widget is not None:
-            name = self._gl_renderer_name or "starting"
-            return f"OpenGL ({name}), {requested // 1000}k points"
+            detail = self._gl_renderer_name or "Waiting for the OpenGL context"
+            return f"OpenGL · {requested // 1000}k points", detail
         drawn = min(requested, SOFTWARE_POINT_LIMIT)
-        text = f"Software renderer (NumPy), {drawn // 1000}k of {requested // 1000}k points"
+        text = f"Software · {drawn // 1000}k of {requested // 1000}k points"
+        detail = f"NumPy rasteriser on the CPU, at most {SOFTWARE_POINT_LIMIT // 1000}k points."
         if self._gl_failure:
-            text += f". OpenGL unavailable: {self._gl_failure}"
-        return text
+            detail += f" OpenGL unavailable: {self._gl_failure}"
+        else:
+            detail += " Chosen by QOV_FORCE_SOFTWARE or a Qt platform without OpenGL."
+        return text, detail
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -239,12 +243,12 @@ class OrbitalViewport(QWidget):
     def _load_cloud(self) -> None:
         cloud = sample_orbital_cloud(self._sampled(self._parameters))
         self._active_widget().set_cloud(cloud)
-        self.renderer_changed.emit(self.description())
+        self.renderer_changed.emit(*self.description())
 
     def _on_gl_ready(self, renderer_name: str) -> None:
         self._gl_watchdog.stop()
         self._gl_renderer_name = renderer_name
-        self.renderer_changed.emit(self.description())
+        self.renderer_changed.emit(*self.description())
 
     def _check_gl_started(self) -> None:
         if self._gl_widget is not None and not self._gl_widget.is_ready():

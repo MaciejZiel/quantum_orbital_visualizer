@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from .camera import START_ZOOM
 from .orbital_parameters import PRESET_STATES, OrbitalParameters
-from .orbital_sampler import mean_radius, orbital_label
+from .orbital_sampler import NEGATIVE_COLORS, POSITIVE_COLORS, mean_radius, orbital_label
 
 # Resampling 200k points takes 0.1-0.2 s, so wait for the slider to pause first.
 PARTICLE_DEBOUNCE_MS = 200
@@ -48,17 +48,20 @@ class OrbitalControlPanel(QWidget):
         self.state_summary = QLabel()
         self.state_summary.setObjectName("stateSummary")
 
+        self.legend = QLabel(_legend_html())
+        self.legend.setObjectName("legend")
+        self.legend.setWordWrap(True)
+
         root.addWidget(title)
         root.addWidget(self.state_summary)
+        root.addWidget(self.legend)
         root.addWidget(self._build_quantum_group())
         root.addWidget(self._build_motion_group())
         root.addWidget(self._build_appearance_group())
         root.addStretch(1)
         self.renderer_label = QLabel()
         self.renderer_label.setObjectName("rendererLabel")
-        self.renderer_label.setWordWrap(True)
         root.addWidget(self.renderer_label)
-        root.addWidget(self._build_footer())
 
         self._set_state(3, 2, 1)
         self._connect_parameter_controls()
@@ -90,13 +93,22 @@ class OrbitalControlPanel(QWidget):
         layout.addRow("l", self.l_spin)
         layout.addRow("m", self.m_spin)
         layout.addRow("Z", self.z_spin)
-        layout.addRow("Seed", self.seed_spin)
+
+        seed_row = QWidget()
+        seed_layout = QHBoxLayout(seed_row)
+        seed_layout.setContentsMargins(0, 0, 0, 0)
+        seed_layout.setSpacing(8)
+        self.randomize_button = QPushButton("New seed")
+        self.randomize_button.setToolTip("Draw a different random sample of the same state.")
+        seed_layout.addWidget(self.seed_spin, 1)
+        seed_layout.addWidget(self.randomize_button)
+        layout.addRow("Seed", seed_row)
         return group
 
     def _build_motion_group(self) -> QGroupBox:
         group = QGroupBox("View")
         layout = QVBoxLayout(group)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
 
         self.auto_rotate_checkbox = QCheckBox("Auto-rotate")
         self.auto_rotate_checkbox.setChecked(True)
@@ -117,12 +129,14 @@ class OrbitalControlPanel(QWidget):
             lambda value: self.zoom_value.setText(f"{value / 100:.2f}x")
         )
         layout.addWidget(zoom_row)
+        self.reset_button = QPushButton("Reset view")
+        layout.addWidget(self.reset_button)
         return group
 
     def _build_appearance_group(self) -> QGroupBox:
         group = QGroupBox("Appearance")
         layout = QVBoxLayout(group)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
 
         particle_row, self.particle_slider, self.particle_value = self._build_slider(
             "Points", 10, 200, 120, "120k"
@@ -144,26 +158,14 @@ class OrbitalControlPanel(QWidget):
         layout.addWidget(contrast_row)
         return group
 
-    def _build_footer(self) -> QWidget:
-        footer = QFrame()
-        layout = QHBoxLayout(footer)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(12)
-
-        self.randomize_button = QPushButton("New seed")
-        self.reset_button = QPushButton("Reset view")
-        layout.addWidget(self.randomize_button)
-        layout.addWidget(self.reset_button)
-        return footer
-
     def _build_slider(
         self, label: str, minimum: int, maximum: int, value: int, value_text: str
     ) -> tuple[QFrame, QSlider, QLabel]:
         container = QFrame()
         container.setObjectName("sliderRow")
         layout = QHBoxLayout(container)
-        layout.setContentsMargins(12, 6, 12, 6)
-        layout.setSpacing(12)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
 
         title = QLabel(label)
         title.setObjectName("sliderLabel")
@@ -254,3 +256,18 @@ class OrbitalControlPanel(QWidget):
 
     def _randomize_seed(self) -> None:
         self.seed_spin.setValue(random.randint(0, 999_999))
+
+
+def _hex(rgb) -> str:
+    return "#" + "".join(f"{round(channel * 255):02x}" for channel in rgb)
+
+
+def _legend_html() -> str:
+    def swatch(rgb) -> str:
+        return f'<span style="color:{_hex(rgb)}">&#9679;</span>'
+
+    return (
+        f"{swatch(POSITIVE_COLORS[1])} ψ &gt; 0&nbsp;&nbsp; {swatch(NEGATIVE_COLORS[1])} ψ &lt; 0"
+        "&nbsp;&nbsp; brightness |ψ|²<br>"
+        "Drawn size grows with the cube root of the real size."
+    )

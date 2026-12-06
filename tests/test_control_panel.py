@@ -106,3 +106,18 @@ def test_state_summary_shows_label_and_mean_radius(panel, qtbot) -> None:
     assert panel.state_summary.text() == "3d xz, ⟨r⟩ = 10.5 a₀"
     panel.z_spin.setValue(2)
     assert panel.state_summary.text() == "3d xz, ⟨r⟩ = 5.25 a₀ (Z = 2)"
+
+
+def test_legend_explains_colour_brightness_and_size(panel) -> None:
+    from PySide6.QtGui import QTextDocument
+
+    document = QTextDocument()
+    document.setHtml(panel.legend.text())
+    text = document.toPlainText()
+    assert "ψ > 0" in text and "ψ < 0" in text
+    assert "|ψ|²" in text
+    assert "cube root" in text
+
+
+def test_seed_sits_next_to_the_new_seed_button(panel) -> None:
+    assert panel.seed_spin.parentWidget() is panel.randomize_button.parentWidget()

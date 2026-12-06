@@ -138,7 +138,7 @@ def test_failed_gl_falls_back_to_software_and_says_why(qtbot, sample_calls) -> N
     viewport = OrbitalViewport(backend="gl")
     qtbot.addWidget(viewport)
     descriptions = []
-    viewport.renderer_changed.connect(descriptions.append)
+    viewport.renderer_changed.connect(lambda text, detail: descriptions.append((text, detail)))
     viewport.apply_parameters(OrbitalParameters(n=2, l=1, m=0))
     assert viewport.backend == "gl"
     assert sample_calls[-1].particle_count == 120_000
@@ -147,8 +147,9 @@ def test_failed_gl_falls_back_to_software_and_says_why(qtbot, sample_calls) -> N
 
     assert viewport.backend == "software"
     assert viewport._software_widget.point_count() == SOFTWARE_POINT_LIMIT
-    assert "no GL 3.3 context" in descriptions[-1]
-    assert "Software renderer" in descriptions[-1]
+    text, detail = descriptions[-1]
+    assert text == "Software · 12k of 120k points"
+    assert "no GL 3.3 context" in detail
 
 
 class _FakeBuffer:
@@ -211,3 +212,12 @@ def test_software_peaks_are_bright_but_not_clipped(software, state) -> None:
     image = software.render_image(480, 360)
     peak = float(np.percentile(image.max(axis=2), 99.9))
     assert 0.55 < peak < 0.97
+
+
+def test_gl_label_is_short_and_names_the_gpu_in_the_detail(qtbot) -> None:
+    viewport = OrbitalViewport(backend="gl")
+    qtbot.addWidget(viewport)
+    viewport._gl_widget.rendering_ready.emit("Mesa Intel(R) Iris(R) Xe Graphics")
+    text, detail = viewport.description()
+    assert text == "OpenGL · 120k points"
+    assert "Iris" in detail
