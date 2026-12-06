@@ -16,9 +16,11 @@ def two_platforms(monkeypatch):
     monkeypatch.setenv("DISPLAY", ":0")
 
 
-def fake_run(return_codes, tried):
+def fake_run(return_codes, tried, window_opened=False):
     def run(command, cwd, env, check):
         tried.append(env["QT_QPA_PLATFORM"])
+        if window_opened:
+            Path(env[run_qov.STARTED_FILE_ENV]).touch()
         code = return_codes[len(tried) - 1]
         if isinstance(code, BaseException):
             raise code
@@ -58,3 +60,12 @@ def test_child_killed_by_sigint_is_not_retried(monkeypatch, two_platforms) -> No
 def test_child_environment_does_not_force_software_gl(monkeypatch) -> None:
     monkeypatch.delenv("QT_OPENGL", raising=False)
     assert "QT_OPENGL" not in run_qov._child_environment("xcb")
+
+
+def test_abort_after_the_window_opened_is_not_retried(monkeypatch, two_platforms) -> None:
+    tried = []
+    monkeypatch.setattr(
+        run_qov.subprocess, "run", fake_run([-signal.SIGABRT, 0, 0], tried, window_opened=True)
+    )
+    assert run_qov._run_bootstrap() == -signal.SIGABRT
+    assert tried == ["wayland"]

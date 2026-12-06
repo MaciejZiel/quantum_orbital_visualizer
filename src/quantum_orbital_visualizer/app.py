@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import sys
+from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
@@ -13,6 +15,10 @@ def main() -> int:
     app = QApplication(sys.argv)
     window = MainWindow()
     window.show()
+    started_file = os.environ.get("QOV_STARTED_FILE")
+    if started_file:
+        # run_qov.py: the platform plugin works, so do not retry on another one.
+        Path(started_file).touch()
     return app.exec()
 
 
