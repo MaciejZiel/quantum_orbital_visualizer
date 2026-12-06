@@ -25,9 +25,11 @@ developer under a delegated brief; reasons are in the README.
 ## Product Purpose
 
 Draw hydrogen orbitals as clouds of points sampled from |ψ<sub>nlm</sub>|², the same physics
-as the desktop app, in a browser tab with no install. Success: changing n, l or m never
-freezes the page, a million points orbit smoothly on an integrated GPU, and a reader can
-tell from the page alone what the colours and brightness mean.
+as the desktop app, in a browser tab with no install, and go one step further than the
+desktop app: superpositions of two states evolving in time, and the photon they emit.
+Success: changing n, l or m never freezes the page, a million points orbit at 60 fps on an
+integrated GPU, and a reader can tell from the page alone what the colours and brightness
+mean and why a 2p + 3d superposition glows red.
 
 ## Positioning
 
@@ -50,7 +52,11 @@ drag to orbit), then closed. No account, no data leaves the browser.
   90th percentile. These meanings are fixed by the desktop app and must not change.
 - Drawn size grows with the cube root of real size; the true size must be stated.
 - Needs WebGL2. Without it the page must say so and still explain the physics.
-- One electron only: no many-electron atoms, spin or time evolution.
+- One electron only: no many-electron atoms or spin. Time evolution only for a superposition
+  of two bound states, ψ(t) = aψ<sub>A</sub> + bψ<sub>B</sub>e<sup>−iΔE t/ħ</sup>, with Bohr
+  energies (infinitely heavy nucleus).
+- In a superposition the hue turns with the phase of ψ relative to state A; it is exactly
+  the desktop orange and blue at phase 0 and π.
 
 ## Evidence on Hand
 
@@ -69,4 +75,4 @@ drag to orbit), then closed. No account, no data leaves the browser.
 
 Phase colours are an orange/blue pair that stays distinct for the common colour-vision
 deficiencies, and the legend names them in words. Keyboard control of every input and of the
-camera; respects `prefers-reduced-motion` (no auto-rotation by default).
+camera; respects `prefers-reduced-motion` (no auto-rotation, no morphs, time starts paused).

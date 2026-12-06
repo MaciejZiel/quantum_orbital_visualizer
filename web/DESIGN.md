@@ -1,26 +1,23 @@
 ---
 name: Quantum Orbital Visualizer (web)
-description: Hydrogen orbitals as point clouds, set like a figure plate in a physics journal.
+description: Hydrogen orbitals as light on a full-bleed dark plate, captioned like a journal figure.
 colors:
   plate: "#0b0c0e"
-  plate-rule: "#2a2e33"
-  plate-text: "#d9dcd6"
-  paper: "#eef0ec"
-  paper-2: "#e3e6e1"
-  ink: "#16191d"
-  ink-2: "#4a5058"
-  rule: "#c4c9c2"
+  surface: "#111316"
+  surface-2: "#16191d"
+  rule: "#262a2f"
+  rule-strong: "#3a3f46"
+  ink: "#e9e6df"
+  ink-2: "#aeb2b6"
+  ink-3: "#868b91"
   positive: "#ffb352"
   negative: "#6bb8ff"
-  positive-ink: "#9a4f00"
-  negative-ink: "#1f5fa8"
-  danger-ink: "#a3261b"
 typography:
   display:
     fontFamily: "'STIX Two Text', 'STIX Two', Cambria, serif"
-    fontSize: "2.25rem"
+    fontSize: "2.75rem"
     fontWeight: 500
-    lineHeight: 1.05
+    lineHeight: 1.02
     letterSpacing: "-0.01em"
   title:
     fontFamily: "'STIX Two Text', Cambria, serif"
@@ -31,147 +28,188 @@ typography:
     fontFamily: "'STIX Two Text', Cambria, serif"
     fontSize: "1.0625rem"
     fontWeight: 400
-    lineHeight: 1.45
-  label:
-    fontFamily: "'Atkinson Hyperlegible Next Variable', system-ui, sans-serif"
-    fontSize: "0.9375rem"
-    fontWeight: 500
-    lineHeight: 1.25
-  data:
-    fontFamily: "'Atkinson Hyperlegible Next Variable', system-ui, sans-serif"
+    lineHeight: 1.5
+  caption:
+    fontFamily: "'STIX Two Text', Cambria, serif"
     fontSize: "0.9375rem"
     fontWeight: 400
-    lineHeight: 1.3
+    lineHeight: 1.35
+  label:
+    fontFamily: "'Atkinson Hyperlegible Next Variable', system-ui, sans-serif"
+    fontSize: "0.875rem"
+    fontWeight: 500
+    lineHeight: 1.25
 rounded:
-  none: "0px"
   sm: "2px"
+  md: "4px"
 spacing:
-  xs: "4px"
-  sm: "8px"
-  md: "16px"
-  lg: "24px"
-  xl: "40px"
+  s1: "4px"
+  s2: "8px"
+  s3: "12px"
+  s4: "16px"
+  s5: "24px"
+  s6: "32px"
+  s7: "48px"
+motion:
+  ease-out: "cubic-bezier(0.23, 1, 0.32, 1)"
+  ease-in-out: "cubic-bezier(0.77, 0, 0.175, 1)"
+  ease-drawer: "cubic-bezier(0.32, 0.72, 0, 1)"
 components:
   segment:
-    backgroundColor: "{colors.paper}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.none}"
+    backgroundColor: "transparent"
+    textColor: "{colors.ink-2}"
+    rounded: "{rounded.md}"
     height: "36px"
   segment-selected:
     backgroundColor: "{colors.ink}"
-    textColor: "{colors.paper}"
-  button-secondary:
-    backgroundColor: "{colors.paper}"
+    textColor: "{colors.plate}"
+  button:
+    backgroundColor: "{colors.surface-2}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.sm}"
+    rounded: "{rounded.md}"
     height: "36px"
+  button-primary:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.plate}"
 ---
 
 # Design System: Quantum Orbital Visualizer (web)
 
 ## Overview
 
-The page is a figure plate from a physics journal. The orbital sits on a dark photographic
-plate, the way Harvey White's 1931 long-exposure photographs of orbital models sat on the
-page of the Physical Review, and everything else is set on the page around it: a caption
-that numbers and describes the figure, a second figure with the radial distribution, and
-the controls in the margin.
+The canvas is the hero. The orbital fills the whole window as light on a dark photographic
+plate, the way Harvey White's 1931 long exposures of orbital models looked in the Physical
+Review. Everything else is set around it with a journal's restraint: a numbered caption
+that carries the run's real numbers, small numbered figures in the margin, and plain
+controls.
 
-Dark plate, light page. The plate is dark because the points are added light and need a
-dark field. The page is light because a reader takes it in at a desk in a lit room, and
-captions read best as ink on paper. The split is the composition: one hard edge between
-plate and page, no panels floating over the canvas.
+Two registers, kept apart:
 
-Mode: Operate. The canvas is the hero, the controls are standard web controls, and the
-world lends only type, palette, density and one signature move.
+- **The plate is cinematic.** Points are additive light in a half-float buffer, tone mapped
+  like film (1 − e^(−x)), with a depth cue and a little bloom that reads as glow from dense
+  regions, not as an effect. Morphs, time evolution and the photon emission all happen here.
+- **The text and UI are a journal page.** STIX for anything a reader reads, quiet labels,
+  hairline rules, no decoration. The UI never competes with the plate.
 
-**Signature move: the live caption.** The figure is captioned like a journal figure,
-"Fig. 1. 3d xz (n = 3, l = 2, m = 1) ...", and the caption carries the run's real numbers:
-how many positions have landed, how long the workers took, the true size via a scale bar on
-the plate. While a new state is sampling, the count in the caption climbs as the plate fills.
+Mode: Operate. Standard web controls; the world lends type, palette, density and one
+signature move.
 
-Refused: the dark dashboard with neon glow, glass panels over a starfield, purple
-"quantum" gradients, cream lab-notebook paper with a typewriter face, monospace costume.
+**Signature move: the live caption.** "Fig. 1 1 000 000 positions from |ψ|², sampled in
+380 ms on 4 workers." The caption, the scale bar and the metrics (fps, GPU ms, GPU name)
+are real measurements of this run, not decoration.
+
+Refused: neon dashboards, glass panels, starfields, purple "quantum" gradients, monospace
+costume, eyebrow labels over headings, hero metrics.
 
 ## Colors
 
-Restrained, with the data colours doing the real work.
-
-### Primary
-
-- **Ink** `#16191d` on **Paper** `#eef0ec`: all text and controls on the page. Selected
-  segments invert to paper-on-ink, like a filled box on a printed form.
-
-### Neutral
+The data colours do the real work. Everything else is neutral and warm-grey.
 
 - **Plate** `#0b0c0e`: the canvas field, the desktop app's clear colour.
-- **Plate text** `#d9dcd6` and **plate rule** `#2a2e33`: scale bar and axis labels drawn on
-  the plate.
-- **Ink 2** `#4a5058`: secondary text on paper (7:1).
-- **Rule** `#c4c9c2`: hairlines between groups.
-
-### Data
-
+- **Surface** `#111316` / **Surface 2** `#16191d`: selected cards, buttons, the mobile sheet.
+- **Rule** `#262a2f` / **Rule strong** `#3a3f46`: hairlines, borders, hover borders.
+- **Ink** `#e9e6df`: primary text, selected segments (inverted to plate on ink).
+- **Ink 2** `#aeb2b6`: captions and secondary text. **Ink 3** `#868b91`: labels, units, notes.
 - **Positive** `#ffb352` / **Negative** `#6bb8ff`: the bright ends of the desktop phase
-  colours, used on the plate and in legend swatches.
-- **Positive ink** `#9a4f00` / **Negative ink** `#1f5fa8`: the same hues dark enough for
-  text and chart strokes on paper (≥ 4.5:1).
+  colours. In a superposition the hue turns with the phase of ψ in OKLab, and is exactly
+  these two colours at phase 0 and π.
 
-### Named Rules
+### Named rules
 
-- Orange and blue mean the sign of ψ and nothing else. No UI state borrows them.
+- Orange and blue mean the sign (or phase) of ψ and nothing else. No UI state borrows them.
+- The photon swatch is the only other hue: the wavelength's own colour, from a CIE fit.
 - Never pure black or white.
 
 ## Typography
 
-STIX Two Text is the face the STM publishers (APS, AIP and others) commissioned for
-journals; its math italic and Greek make ψ, ⟨r⟩ and a₀ look typeset rather than typed. It
-carries headings, captions and the explanation. Atkinson Hyperlegible Next carries labels,
-buttons and numbers: legible at small sizes, with clear 1/l/I and 0/O, tabular figures in
-data.
+STIX Two Text was commissioned by the STM publishers for journals; its math italic and
+Greek make ψ, ⟨r⟩ and a₀ look typeset. It carries the state name, captions, figure text,
+readout values and the explanation. Atkinson Hyperlegible Next carries labels, buttons,
+segment values and metrics. Its zero is slashed, which suits controls but not prose, so
+numbers inside sentences stay in STIX.
 
-### Hierarchy
-
-- Display, 2.25rem STIX: the current state, "3d xz".
-- Title, 1.375rem STIX semibold: section heads in the margin.
-- Body, 1.0625rem STIX: caption and explanation, measure ≤ 68ch.
-- Label, 0.9375rem Atkinson medium: control names, buttons.
-- Data, 0.9375rem Atkinson with `tabular-nums`: counts, timings, fps.
+| Role | Face | Size |
+| --- | --- | --- |
+| State name (h1) | STIX 500 | 2.75rem, "Hydrogen" lead in ink 3 |
+| Drawer headings | STIX 600 | 1.375rem |
+| Explanation | STIX | 1.0625rem, measure ≤ 68ch |
+| Captions, readout | STIX | 0.9375–1rem, tabular figures |
+| Labels, buttons | Atkinson 500 | 0.875–0.9375rem |
+| Figure numbers, metrics | Atkinson 600 / 400 | 0.8125rem |
 
 ## Layout
 
-- ≥ 900 px wide: page column on the left (360–400 px), plate fills the rest, full height.
-  The caption sits on the page under the state title, not on the plate.
-- < 900 px: plate on top (62svh), page below it, scrolling.
-- Spacing steps 4/8/16/24/40. Groups tight (8), sections apart (24–40).
+- **≥ 900 px:** the canvas is fixed and full-bleed. Two rails sit over it: controls on the
+  left (344 px), figures on the right (332 px), each with a gradient scrim behind it so text
+  stays legible over a large orbital. A bottom bar holds the caption, the scale bar and the
+  metrics. "How this works" opens a drawer from the right.
+- **< 900 px:** masthead at the top, caption and scale bar over the plate, and a bottom
+  sheet with State, Figures and About tabs.
+- A rail that overflows scrolls, and fades out at the bottom until it is scrolled to the end.
+- The linked figures (angular glyphs, slice plane) are WebGL, drawn on a transparent canvas
+  layered above the panels and clipped to the rail or sheet that holds them.
+- Spacing scale 4/8/12/16/24/32/48. Inside a group 6–12, between groups 24, rail padding 32.
 
-## Elevation & Depth
+## Elevation & depth
 
-Flat. No shadows. Separation by hairline rules and the plate edge.
+Flat UI. Depth lives only on the plate (depth cue, bloom). Separation by hairlines, scrims
+and the drawer's own surface.
 
 ## Shapes
 
-Square segments, 2 px radius on standalone buttons, focus ring 2 px ink with 2 px offset
-(paper-coloured on the plate).
+4 px radius on segments, buttons, chips and cards; 2 px on figure frames. Focus ring: a
+2 px ink outline with offset, or an inset ring on the canvas.
 
 ## Components
 
-- **Segmented radio groups** for n, l, m and point count: native radio inputs, one square
-  cell per allowed value, so the valid range is visible as the set of cells.
-- **Presets**: a wrapping row of the same segments, labelled with the orbital name.
-- **Stepper** for Z: minus, value, plus.
-- **Caption** (signature): numbered, STIX body, live counts in tabular Atkinson.
-- **Radial figure**: SVG, analytic r²R² as an ink line, sampled histogram as bars, radial
-  nodes marked.
+- **Segmented radio groups** for n, l, m, mode, points and cut: native radios, a sliding
+  indicator (240 ms ease-out) under the checked cell. Forbidden values are visible and
+  disabled, so the valid range is the set of enabled cells.
+- **State cards** (superposition): ψA and ψB with their names. Pressing one opens its n/l/m
+  editor below; pressing it again closes it.
+- **Chips** for presets and pairs, with a note on the right (line name, wavelength).
+- **Readout**: a two-column definition list in STIX, then a 380–750 nm spectrum with the
+  Balmer lines and the photon marker.
+- **Figures**: Fig. 2 radial r²R² (analytic line, sampled histogram, nodes, ⟨r⟩); Fig. 3
+  angular glyph(s); Fig. 4 slice plane with ψ = 0 contours. In a superposition Fig. 3 holds
+  both glyphs and the slice.
+- **Caption** (signature): numbered, live counts and timings.
 
-## Do's and Don'ts
+## Motion
 
-### Do:
+Every motion is a state change or the user's own hand.
 
-- Put every number on the page next to its unit and where it came from.
-- Keep the plate free of UI except the scale bar and the axis triad.
+| What | Duration | Easing |
+| --- | --- | --- |
+| Orbital morph (same point count) | 900 ms | ease-out expo, per point by quantile |
+| Cloud fade (point count changed) | 450 ms | ease-out |
+| Reset view | 650 ms | ease-in-out |
+| Flick inertia | τ = 0.3 s | exponential |
+| State name enter | 320–420 ms | ease-out, blur 6 px and 6 px rise → 0 |
+| Segment indicator | 240 ms | ease-out |
+| Press | 160 ms | scale 0.97 (0.98 on cards) |
+| Drawer | 420 ms in / 300 ms out | ease-drawer |
+| Sheet | 460 ms in / 300 ms out | ease-drawer |
+| Editor reveal | 220 ms | ease-out, 6 px rise |
+| Photon emission | e^(−t/2.2 s), 11 s | physical decay |
 
-### Don't:
+Hover styles only under `(hover: hover) and (pointer: fine)`. Keyboard actions on the canvas
+are not animated beyond the camera itself.
 
-- Overlay translucent panels on the canvas.
-- Add glows, gradients, or motion that is not a state change or the user's own camera.
+**Reduced motion:** no morphs (the new cloud replaces the old), no auto-rotate, transitions
+limited to opacity and colour, the radial curve does not tween. Time evolution is the content,
+so it stays, but starts paused: it runs when the user presses Run.
+
+## Do's and don'ts
+
+### Do
+
+- Put every number next to its unit and where it came from.
+- Keep the plate free of UI except the scale bar.
+- Let figures update live with the plate (glyphs turn with the camera, the slice and the
+  radial curve breathe with the beat).
+
+### Don't
+
+- Put translucent glass panels over the canvas or use glows in the UI.
+- Animate anything that is not a state change, the user's camera, or physics.
