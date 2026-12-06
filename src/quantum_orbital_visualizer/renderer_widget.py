@@ -5,7 +5,7 @@ import time
 
 import moderngl
 import numpy as np
-from PySide6.QtCore import QPointF, QTimer, Qt, Signal
+from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QMouseEvent, QSurfaceFormat, QWheelEvent
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
@@ -21,6 +21,8 @@ def configure_surface_format() -> None:
     surface_format.setDepthBufferSize(24)
     surface_format.setSamples(4)
     QSurfaceFormat.setDefaultFormat(surface_format)
+
+
 def _perspective_matrix(width: int, height: int) -> np.ndarray:
     aspect_ratio = max(width, 1) / max(height, 1)
     fov = math.radians(50.0)
@@ -76,7 +78,9 @@ def _rotation_y_matrix(angle: float) -> np.ndarray:
 
 
 def _model_matrix(yaw: float, pitch: float, pan_x: float, pan_y: float) -> np.ndarray:
-    return _translation_matrix(pan_x, pan_y, 0.0) @ _rotation_x_matrix(pitch) @ _rotation_y_matrix(yaw)
+    return (
+        _translation_matrix(pan_x, pan_y, 0.0) @ _rotation_x_matrix(pitch) @ _rotation_y_matrix(yaw)
+    )
 
 
 class OrbitalRendererWidget(QOpenGLWidget):
@@ -148,7 +152,8 @@ class OrbitalRendererWidget(QOpenGLWidget):
                         vec4 world_position = u_model * vec4(in_position, 1.0);
                         vec4 view_position = u_view * world_position;
                         gl_Position = u_projection * view_position;
-                        gl_PointSize = max(1.2, in_weight * u_point_scale / max(0.6, -view_position.z));
+                        float depth = max(0.6, -view_position.z);
+                        gl_PointSize = max(1.2, in_weight * u_point_scale / depth);
                         v_color = in_color;
                         v_weight = in_weight;
                     }
@@ -243,7 +248,9 @@ class OrbitalRendererWidget(QOpenGLWidget):
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         step_delta = event.angleDelta().y() / 120.0
-        zoom_multiplier = float(np.clip(self._zoom_multiplier * (1.0 + step_delta * 0.08), 0.2, 2.0))
+        zoom_multiplier = float(
+            np.clip(self._zoom_multiplier * (1.0 + step_delta * 0.08), 0.2, 2.0)
+        )
         self.set_zoom_multiplier(zoom_multiplier)
         event.accept()
 

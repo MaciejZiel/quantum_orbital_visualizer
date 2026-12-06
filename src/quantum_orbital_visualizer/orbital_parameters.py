@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-
 PRESET_STATES: dict[str, tuple[int, int, int]] = {
     "Hydrogen 1s": (1, 0, 0),
     "Hydrogen 2p": (2, 1, 0),

@@ -45,7 +45,7 @@ def sample_orbital_cloud(parameters: OrbitalParameters) -> np.ndarray:
     density = np.power(density / max(float(density.max()), 1e-6), 0.28)
 
     radius_norm = np.clip(np.linalg.norm(positions, axis=1), 0.0, 1.8)
-    core = np.exp(-radius_norm**2 * 1.3)
+    core = np.exp(-(radius_norm**2) * 1.3)
     halo = np.clip(1.0 - np.abs(radius_norm - 0.76) * 1.8, 0.0, 1.0)
 
     violet = np.array([0.19, 0.06, 0.54], dtype="f4")
@@ -74,7 +74,9 @@ def sample_orbital_cloud(parameters: OrbitalParameters) -> np.ndarray:
 
 
 @lru_cache(maxsize=64)
-def _radial_distribution(n: int, l: int, samples: int = 4096) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _radial_distribution(
+    n: int, l: int, samples: int = 4096
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     r_max = max(16.0, 8.0 * n * n)
     r = np.linspace(0.0, r_max, samples, dtype=np.float64)
     rho = 2.0 * r / n
@@ -90,7 +92,9 @@ def _radial_distribution(n: int, l: int, samples: int = 4096) -> tuple[np.ndarra
 
 
 @lru_cache(maxsize=64)
-def _polar_distribution(l: int, abs_m: int, samples: int = 2048) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _polar_distribution(
+    l: int, abs_m: int, samples: int = 2048
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     x = np.linspace(-1.0, 1.0, samples, dtype=np.float64)
     legendre = _associated_legendre(l, abs_m, x)
     pdf = np.square(legendre) + 1e-18
@@ -102,7 +106,9 @@ def _polar_distribution(l: int, abs_m: int, samples: int = 2048) -> tuple[np.nda
 
 
 @lru_cache(maxsize=32)
-def _azimuth_distribution(abs_m: int, samples: int = 2048) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _azimuth_distribution(
+    abs_m: int, samples: int = 2048
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     phi = np.linspace(0.0, 2.0 * math.pi, samples, dtype=np.float64)
     if abs_m == 0:
         pdf = np.ones_like(phi)
@@ -153,10 +159,9 @@ def _associated_legendre(l: int, m: int, x: np.ndarray) -> np.ndarray:
     previous_previous = p_mm
     previous = p_m1m
     for current_l in range(m + 2, l + 1):
-        current = (
-            (2 * current_l - 1) * x * previous
-            - (current_l + m - 1) * previous_previous
-        ) / (current_l - m)
+        current = ((2 * current_l - 1) * x * previous - (current_l + m - 1) * previous_previous) / (
+            current_l - m
+        )
         previous_previous = previous
         previous = current
     return previous

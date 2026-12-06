@@ -6,7 +6,7 @@ import time
 from dataclasses import replace
 
 import numpy as np
-from PySide6.QtCore import QPointF, QTimer, Qt, Signal
+from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPaintEvent, QPen, QWheelEvent
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
@@ -123,7 +123,9 @@ class SoftwareOrbitalWidget(QWidget):
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         step_delta = event.angleDelta().y() / 120.0
-        zoom_multiplier = float(np.clip(self._zoom_multiplier * (1.0 + step_delta * 0.08), 0.2, 2.0))
+        zoom_multiplier = float(
+            np.clip(self._zoom_multiplier * (1.0 + step_delta * 0.08), 0.2, 2.0)
+        )
         self.set_zoom_multiplier(zoom_multiplier)
         event.accept()
 
@@ -185,7 +187,9 @@ class SoftwareOrbitalWidget(QWidget):
         self._frame_dirty = True
 
     def _buffer_dimensions(self, width: int, height: int) -> tuple[int, int]:
-        moving = self._interaction_mode is not None or time.perf_counter() < self._motion_decay_until
+        moving = (
+            self._interaction_mode is not None or time.perf_counter() < self._motion_decay_until
+        )
         render_scale = 0.42 if (self._auto_rotate or moving) else 0.72
         return max(360, int(width * render_scale)), max(240, int(height * render_scale))
 
@@ -241,12 +245,7 @@ class SoftwareOrbitalWidget(QWidget):
 
         pixel_x = np.rint(screen_x).astype(np.int32)
         pixel_y = np.rint(screen_y).astype(np.int32)
-        inside = (
-            (pixel_x >= -2)
-            & (pixel_x < width + 2)
-            & (pixel_y >= -2)
-            & (pixel_y < height + 2)
-        )
+        inside = (pixel_x >= -2) & (pixel_x < width + 2) & (pixel_y >= -2) & (pixel_y < height + 2)
         if not np.any(inside):
             return background
 
@@ -264,12 +263,7 @@ class SoftwareOrbitalWidget(QWidget):
         for offset_x, offset_y, weight in _SPLAT_KERNEL:
             target_x = pixel_x + offset_x
             target_y = pixel_y + offset_y
-            valid = (
-                (target_x >= 0)
-                & (target_x < width)
-                & (target_y >= 0)
-                & (target_y < height)
-            )
+            valid = (target_x >= 0) & (target_x < width) & (target_y >= 0) & (target_y < height)
             if not np.any(valid):
                 continue
 
@@ -313,12 +307,18 @@ class SoftwareOrbitalWidget(QWidget):
             target_y = nucleus_y + offset_y
             if 0 <= target_x < width and 0 <= target_y < height:
                 strength = 0.55 * weight
-                accum[target_y, target_x, :] += np.array([1.0, 0.97, 0.95], dtype=np.float32) * strength
+                accum[target_y, target_x, :] += (
+                    np.array([1.0, 0.97, 0.95], dtype=np.float32) * strength
+                )
                 energy[target_y, target_x] += strength
 
         glow = 1.0 - np.exp(-accum * np.array([1.04, 0.96, 1.16], dtype=np.float32))
-        violet_haze = np.clip(energy[..., None] * np.array([0.02, 0.01, 0.07], dtype=np.float32), 0.0, 0.14)
-        warm_highlight = np.clip(energy[..., None] * np.array([0.12, 0.05, 0.0], dtype=np.float32), 0.0, 0.24)
+        violet_haze = np.clip(
+            energy[..., None] * np.array([0.02, 0.01, 0.07], dtype=np.float32), 0.0, 0.14
+        )
+        warm_highlight = np.clip(
+            energy[..., None] * np.array([0.12, 0.05, 0.0], dtype=np.float32), 0.0, 0.24
+        )
         white_highlight = np.clip(energy[..., None] * 0.025, 0.0, 0.14)
         rgb = np.clip(background + glow * 0.92 + violet_haze + warm_highlight, 0.0, 1.0)
         rgb = rgb * (1.0 - white_highlight * 0.22) + white_highlight

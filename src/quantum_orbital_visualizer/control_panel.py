@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .orbital_parameters import OrbitalParameters, PRESET_STATES
+from .orbital_parameters import PRESET_STATES, OrbitalParameters
 
 
 class OrbitalControlPanel(QWidget):
@@ -102,9 +102,7 @@ class OrbitalControlPanel(QWidget):
             rotation_row,
             self.rotation_slider,
             self.rotation_value,
-        ) = self._build_slider(
-            "Rotation speed", 0, 100, 34, "0.34x"
-        )
+        ) = self._build_slider("Rotation speed", 0, 100, 34, "0.34x")
         self.rotation_slider.valueChanged.connect(
             lambda value: self.rotation_value.setText(f"{value / 100:.2f}x")
         )
@@ -129,19 +127,13 @@ class OrbitalControlPanel(QWidget):
             particle_row,
             self.particle_slider,
             self.particle_value,
-        ) = self._build_slider(
-            "Particle count", 10, 200, 120, "120k"
-        )
+        ) = self._build_slider("Particle count", 10, 200, 120, "120k")
         self.particle_slider.valueChanged.connect(
             lambda value: self.particle_value.setText(f"{value}k")
         )
 
-        glow_row, self.glow_slider, self.glow_value = self._build_slider(
-            "Glow", 0, 100, 72, "72%"
-        )
-        self.glow_slider.valueChanged.connect(
-            lambda value: self.glow_value.setText(f"{value}%")
-        )
+        glow_row, self.glow_slider, self.glow_value = self._build_slider("Glow", 0, 100, 72, "72%")
+        self.glow_slider.valueChanged.connect(lambda value: self.glow_value.setText(f"{value}%"))
 
         contrast_row, self.contrast_slider, self.contrast_value = self._build_slider(
             "Contrast", 0, 100, 58, "58%"
