@@ -99,7 +99,7 @@ def _display_extent(n: int, l: int, z: int = 1) -> float:
 def test_larger_orbitals_are_drawn_larger() -> None:
     extents = [_display_extent(n, 0) for n in range(1, 8)]
     assert extents == sorted(extents)
-    assert extents[-1] > 3.0 * extents[0]
+    assert extents[-1] > 2.5 * extents[0]
 
 
 def test_higher_nuclear_charge_is_drawn_smaller() -> None:

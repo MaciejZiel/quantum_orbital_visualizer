@@ -102,12 +102,13 @@ def sample_positions(n: int, l: int, m: int, count: int, seed: int, z: int = 1) 
 def display_scale(n: int, l: int, z: int = 1) -> float:
     """Scene units per a0.
 
-    Orbitals span 5 a0 (1s) to 150 a0 (7s), too wide a range to draw at one scale. Each
-    orbital is scaled uniformly (its shape is kept) so that its drawn size grows with the
-    square root of its real size, and 3d fills the default view.
+    The 99.6% radius goes from 4.8 a0 (1s) to 124 a0 (7s), too wide a range for one scale
+    and a fixed camera. Each orbital is scaled uniformly, so its shape is kept, and its
+    drawn size grows with the cube root of its real size: 7s is drawn 3x wider than 1s
+    instead of 26x. 3d is drawn with radius 1, and 7s still fits the default view.
     """
-    extent = _radial_extent(n, l, z)
-    return 1.0 / math.sqrt(extent * _radial_extent(3, 2, 1))
+    relative = _radial_extent(n, l, z) / _radial_extent(3, 2, 1)
+    return relative ** (1.0 / 3.0) / _radial_extent(n, l, z)
 
 
 def sample_orbital_cloud(parameters: OrbitalParameters) -> np.ndarray:
@@ -120,7 +121,10 @@ def sample_orbital_cloud(parameters: OrbitalParameters) -> np.ndarray:
     cos_theta = positions[:, 2] / safe_r
     phi = np.arctan2(positions[:, 1], positions[:, 0])
     density = (radial_wavefunction(n, l, r, z) * real_spherical_harmonic(l, m, cos_theta, phi)) ** 2
-    density = np.power(density / max(float(density.max()), 1e-300), 0.28)
+    # Relative to the 90th percentile rather than the maximum: s states peak sharply at the
+    # nucleus, and scaling by that peak would leave the outer shells almost black.
+    reference = max(float(np.percentile(density, 90)), 1e-300)
+    density = np.sqrt(np.clip(density / reference, 0.0, 1.0))
 
     colors = density_colors(density)
     point_weight = 1.2 + density * 4.6
