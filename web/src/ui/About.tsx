@@ -22,7 +22,7 @@ export function About({ workers }: { workers: number }) {
         it: an oscillating dipole, which radiates a photon of energy ΔE. That is the line in the spectrum.
       </p>
       <p>
-        The page samples both states 50/50 once. Each frame, every point is kept with probability
+        The page samples both states 50/50 once. Each frame, every point is kept with probability{" "}
         <span className="nowrap">|ψ(t)|² / (2 max(a²/½, b²/½) · mixture)</span>, which is exact rejection sampling of{" "}
         <span className="nowrap">|ψ(t)|²</span>. Each point has a fixed
         random number, so points stay put and only come and go where the density moves.
