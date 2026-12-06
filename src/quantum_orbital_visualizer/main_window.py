@@ -11,7 +11,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Quantum Orbital Visualizer")
         self.resize(1460, 920)
-        self.setMinimumSize(1200, 760)
+        self.setMinimumSize(1000, 720)
 
         root = QWidget()
         layout = QHBoxLayout(root)

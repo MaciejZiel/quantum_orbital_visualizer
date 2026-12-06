@@ -15,22 +15,16 @@ from .orbital_parameters import OrbitalParameters
 from .orbital_sampler import sample_orbital_cloud
 from .renderer_widget import OrbitalRendererWidget, brightness_gain
 
-# The NumPy rasteriser redraws every point on the CPU each frame; 12k keeps it near 30 fps.
+# The NumPy rasteriser redraws every point on the CPU each frame; 12k points take about
+# 30 ms at the reduced resolution used while the view moves.
 SOFTWARE_POINT_LIMIT = 12_000
 _HEADLESS_PLATFORMS = {"offscreen", "minimal", "minimalegl", "linuxfb", "vnc"}
 _BACKGROUND = np.array([0.02, 0.008, 0.04], dtype=np.float32)
 _NUCLEUS_COLOR = np.array([1.0, 0.97, 0.95], dtype=np.float32)
-_SPLAT_KERNEL: tuple[tuple[int, int, float], ...] = (
-    (0, 0, 0.72),
-    (-1, 0, 0.30),
-    (1, 0, 0.30),
-    (0, -1, 0.30),
-    (0, 1, 0.30),
-    (-1, -1, 0.16),
-    (-1, 1, 0.16),
-    (1, -1, 0.16),
-    (1, 1, 0.16),
-)
+# 3x3 splat kernel: (dx, dy, weight) per neighbour pixel.
+_KERNEL_DX = np.array([0, -1, 1, 0, 0, -1, -1, 1, 1])
+_KERNEL_DY = np.array([0, 0, 0, -1, 1, -1, 1, -1, 1])
+_KERNEL_WEIGHT = np.array([0.72, 0.30, 0.30, 0.30, 0.30, 0.16, 0.16, 0.16, 0.16])
 
 
 def choose_backend(env: Mapping[str, str]) -> str:
@@ -93,43 +87,40 @@ class SoftwareOrbitalWidget(OrbitInteraction, QWidget):
 
     def render_image(self, width: int, height: int) -> np.ndarray:
         """Return an (height, width, 3) float32 RGB image in [0, 1]."""
-        accum = np.zeros((height * width, 3), dtype=np.float32)
+        accum = np.zeros((height, width, 3), dtype=np.float32)
 
         if len(self._cloud):
             xy, visible, depth = self.camera.project(self._cloud[:, :3], width, height)
             weights = self._cloud[:, 6]
             energy = np.clip((weights / np.maximum(depth, 1e-3)) ** 1.08, 0.08, 2.7) * self._gain
-            self._splat(accum, xy[visible], self._cloud[visible, 3:6], energy[visible], width)
+            self._splat(accum, xy[visible], self._cloud[visible, 3:6], energy[visible])
 
         nucleus_xy, nucleus_visible, _ = self.camera.project(np.zeros((1, 3)), width, height)
         if nucleus_visible[0]:
-            self._splat(accum, nucleus_xy, _NUCLEUS_COLOR[None, :], np.array([0.55]), width)
+            self._splat(accum, nucleus_xy, _NUCLEUS_COLOR[None, :], np.array([0.55]))
 
         exposure = 0.6 + 0.6 * self._glow
-        light = 1.0 - np.exp(-accum.reshape(height, width, 3) * exposure)
+        light = 1.0 - np.exp(-accum * exposure)
         gamma = 1.2 - 0.42 * self._contrast  # same curve as the fragment shader
         return np.power(np.clip(_BACKGROUND + light, 0.0, 1.0), gamma).astype(np.float32)
 
     @staticmethod
-    def _splat(
-        accum: np.ndarray, xy: np.ndarray, colors: np.ndarray, energy: np.ndarray, width: int
-    ) -> None:
-        height = accum.shape[0] // width
-        pixel_x = np.rint(xy[:, 0]).astype(np.int64)
-        pixel_y = np.rint(xy[:, 1]).astype(np.int64)
-        weighted = colors * energy[:, None]
-        for offset_x, offset_y, kernel_weight in _SPLAT_KERNEL:
-            target_x = pixel_x + offset_x
-            target_y = pixel_y + offset_y
-            inside = (target_x >= 0) & (target_x < width) & (target_y >= 0) & (target_y < height)
-            if not np.any(inside):
-                continue
-            index = target_y[inside] * width + target_x[inside]
-            contribution = weighted[inside] * kernel_weight
-            for channel in range(3):
-                accum[:, channel] += np.bincount(
-                    index, weights=contribution[:, channel], minlength=len(accum)
-                )
+    def _splat(accum: np.ndarray, xy: np.ndarray, colors: np.ndarray, energy: np.ndarray) -> None:
+        """Add points to an (height, width, 3) image, each spread over a 3x3 kernel."""
+        height, width, _ = accum.shape
+        pixel_x = np.rint(xy[:, 0]).astype(np.int64)[None, :] + _KERNEL_DX[:, None]
+        pixel_y = np.rint(xy[:, 1]).astype(np.int64)[None, :] + _KERNEL_DY[:, None]
+        inside = (pixel_x >= 0) & (pixel_x < width) & (pixel_y >= 0) & (pixel_y < height)
+        if not np.any(inside):
+            return
+        index = (pixel_y * width + pixel_x)[inside]
+        weight = (_KERNEL_WEIGHT[:, None] * energy[None, :])[inside]
+        point = np.broadcast_to(np.arange(len(energy)), inside.shape)[inside]
+        flat = accum.reshape(-1, 3)
+        for channel in range(3):
+            flat[:, channel] += np.bincount(
+                index, weights=weight * colors[point, channel], minlength=len(flat)
+            )
 
     def _camera_moved(self) -> None:
         self._frame_dirty = True

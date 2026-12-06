@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 from .orbital_parameters import PRESET_STATES, OrbitalParameters
 from .orbital_sampler import mean_radius, orbital_label
 
-# Resampling 200k points takes about 0.1 s, so wait for the slider to pause first.
+# Resampling 200k points takes 0.1-0.2 s, so wait for the slider to pause first.
 PARTICLE_DEBOUNCE_MS = 200
 
 
