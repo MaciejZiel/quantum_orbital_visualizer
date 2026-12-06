@@ -28,6 +28,15 @@ export function About({ workers }: { workers: number }) {
         random number, so points stay put and only come and go where the density moves.
       </p>
 
+      <h2>Measuring, and H₂⁺</h2>
+      <p>
+        Measure position picks one point the way nature would: at random, weighted by |ψ|². The cloud falls into
+        it, then spreads out again. It shows one sample of the distribution, not the physics of the measurement.
+      </p>
+      <p>
+        H₂⁺ is one electron and two protons. The orbitals are sums and differences of two hydrogen 1s orbitals (the
+        LCAO approximation), which puts the bond at 2.49 a₀ and 1.76 eV; the exact values are 2.00 a₀ and 2.79 eV.
+      </p>
       <h2>How it runs</h2>
       <p>
         {workers} Web Worker{workers === 1 ? "" : "s"} sample the cloud by inverse-CDF tables of r, cos θ and φ, the

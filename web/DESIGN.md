@@ -150,6 +150,9 @@ numbers inside sentences stay in STIX.
   frame. "How this works" opens a drawer from the right.
 - **Explore:** the rails give way to the tour, in the left column, vertically centred; the
   plate keeps the centre. Back, step dots and Next sit under the text.
+- **H₂⁺:** the left rail holds the orbital switch (σ / σ*), the proton distance slider and a
+  short note; the right rail holds the energy curve (Fig. 2) with a dot that follows the
+  protons on screen, and the LCAO-versus-exact note. Protons are small warm-white markers.
 - **< 900 px:** masthead at the top with Explore beside it, caption, scale bar and Measure
   over the plate, and a bottom sheet with State, Figures and About tabs. The tour replaces
   the sheet with its own bottom card.

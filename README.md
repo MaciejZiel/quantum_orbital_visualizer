@@ -25,6 +25,15 @@ positions of one electron, the probability cloud they build up, shape and sign, 
 in a slice, a superposition breathing, the photon it emits, and the four visible Balmer
 lines.
 
+**H₂⁺** puts one electron around two protons. The bonding orbital σ is
+1s<sub>A</sub> + 1s<sub>B</sub> and piles charge between them; the antibonding σ* is
+1s<sub>A</sub> − 1s<sub>B</sub> and has a node in the middle. The protons fly in from 9 a₀
+when the mode opens, a slider sets their distance, and the energy curve beside it follows.
+This is the LCAO approximation, and the page says so: it puts the bond at 2.49 a₀ and
+1.76 eV, while the exact answer is 2.00 a₀ and 2.79 eV. The cloud is the hydrogen 1s
+sample, half of it moved onto each proton and thinned by rejection to (ψ<sub>A</sub> ±
+ψ<sub>B</sub>)², the same trick as for superpositions.
+
 **Measure position** draws one position from |ψ|² (from the points already sampled, with
 the same acceptance test the shader uses for a superposition). The cloud falls into that
 point with a flash, the page prints its distance from the nucleus, and the cloud spreads
