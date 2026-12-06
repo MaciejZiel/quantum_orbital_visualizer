@@ -84,14 +84,9 @@ export function StoryCard({ step, balmer, onStep, onClose }: Props) {
   const showLines = current.emit;
   return (
     <section className="story" aria-label="Explore" aria-roledescription="guided tour">
-      <div className="story-head">
-        <p className="story-count num">
-          {step + 1} / {STORY.length}
-        </p>
-        <button type="button" className="button button-quiet story-close" onClick={onClose}>
-          Leave the tour
-        </button>
-      </div>
+      <p className="story-count num">
+        {step + 1} / {STORY.length}
+      </p>
       <div className="story-body" key={step} aria-live="polite">
         <h2 className="story-title">{current.title}</h2>
         <p className="story-text">{current.text}</p>

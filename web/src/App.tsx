@@ -13,7 +13,6 @@ import { Segmented } from "./ui/Segmented";
 import { BALMER_UPPER, balmerPair, STORY, StoryCard } from "./ui/Story";
 import type { TransitionFacts } from "./ui/transition";
 
-const EXPOSURE = 1.6;
 
 function initialState(): AppState {
   const state = parseHash(window.location.hash);
@@ -65,6 +64,8 @@ export function App() {
   const [insetLayer, setInsetLayer] = useState<HTMLCanvasElement | null>(null);
   // The plate is the page: panels start tucked away at the edges and open on hover or click.
   const [panelsOpen, setPanelsOpen] = useState(false);
+  const [pointSize, setPointSize] = useState(1);
+  const [exposure, setExposure] = useState(1.6);
   const [story, setStory] = useState<number | null>(null);
   const [balmer, setBalmer] = useState(0);
   const storyRef = useRef(story);
@@ -111,11 +112,12 @@ export function App() {
       playing: playing || story !== null,
       autoRotate,
       reducedMotion,
-      exposure: EXPOSURE,
+      exposure,
+      pointSize,
       reveal,
     };
     viewerRef.current?.setScene(scene);
-  }, [spec, shown.weight, shown.seed, shown.points, shown.cut, playing, story, autoRotate, reducedMotion, reveal]);
+  }, [spec, shown.weight, shown.seed, shown.points, shown.cut, playing, story, autoRotate, reducedMotion, reveal, exposure, pointSize]);
 
   // Tour steps with a photon: let the new cloud arrive, then decay. Balmer steps through its lines.
   useEffect(() => {
@@ -298,6 +300,10 @@ export function App() {
       update={update}
       autoRotate={autoRotate}
       setAutoRotate={setAutoRotate}
+      pointSize={pointSize}
+      setPointSize={setPointSize}
+      exposure={exposure}
+      setExposure={setExposure}
       onResetView={() => viewerRef.current?.resetView()}
     />
   );
@@ -320,7 +326,9 @@ export function App() {
   );
 
   const measureLabel = measuring && measuring.phase !== "collapse" && (
-    <p className="measure-label" style={{ left: measuring.x, top: measuring.y }} data-phase={measuring.phase} role="status">
+    <p className="measure-label" style={{ left: measuring.x, top: measuring.y }}
+      data-phase={measuring.phase}
+      data-side={measuring.x > window.innerWidth - 220 ? "left" : undefined} role="status">
       <span className="num">r = {measuring.rA0.toFixed(2)} a₀</span>
       <span className="measure-note">one sample of |ψ|²</span>
     </p>
@@ -380,13 +388,12 @@ export function App() {
           <div className="compact-strip">
             {caption}
             {scaleBar}
-          </div>
-          <div className="compact-actions">
-            {exploreButton}
             {story === null && measureButton}
           </div>
+          <div className="compact-actions">{exploreButton}</div>
           {storyCard}
-          <section className="sheet" data-open={sheet.open || undefined} aria-label="Controls" hidden={story !== null}>
+          {story === null && (
+          <section className="sheet" data-open={sheet.open || undefined} aria-label="Controls">
             <div className="sheet-head">
               <button
                 type="button"
@@ -427,6 +434,7 @@ export function App() {
               {metrics}
             </div>
           </section>
+          )}
           <canvas className="inset-layer" ref={setInsetLayer} aria-hidden="true" />
         </>
       ) : (
@@ -461,7 +469,7 @@ export function App() {
                     {panel}
                     <details className="view-details">
                       <summary>
-                        View <span className="summary-hint">points, cut, Z, seed</span>
+                        View <span className="summary-hint">points, size, cut, Z</span>
                       </summary>
                       {viewSettings}
                     </details>

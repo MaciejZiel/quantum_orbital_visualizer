@@ -246,6 +246,10 @@ interface ViewSettingsProps {
   update: (patch: Partial<AppState>) => void;
   autoRotate: boolean;
   setAutoRotate: (value: boolean) => void;
+  pointSize: number;
+  setPointSize: (value: number) => void;
+  exposure: number;
+  setExposure: (value: number) => void;
   onResetView: () => void;
 }
 
@@ -257,7 +261,21 @@ const CUT_OPTIONS: { value: CutMode; label: string; name: string; hint: string }
   { value: "yz", label: "yz", name: "Thin slice in the yz plane", hint: "Keep a thin slice around x = 0" },
 ];
 
-export function ViewSettings({ state, update, autoRotate, setAutoRotate, onResetView }: ViewSettingsProps) {
+const SIZE_OPTIONS = [
+  { value: 0.6, label: "Fine", name: "Fine points" },
+  { value: 1, label: "Normal", name: "Normal points" },
+  { value: 1.6, label: "Soft", name: "Larger, softer points" },
+  { value: 2.6, label: "Large", name: "Large points" },
+];
+const EXPOSURE_OPTIONS = [
+  { value: 1, label: "Dim", name: "Dim" },
+  { value: 1.6, label: "Normal", name: "Normal brightness" },
+  { value: 2.6, label: "Bright", name: "Bright" },
+  { value: 4.4, label: "Glow", name: "Brightest" },
+];
+
+export function ViewSettings(props: ViewSettingsProps) {
+  const { state, update, autoRotate, setAutoRotate, onResetView } = props;
   return (
     <div className="panel-body view-settings">
       <Segmented
@@ -266,6 +284,8 @@ export function ViewSettings({ state, update, autoRotate, setAutoRotate, onReset
         onChange={(points) => update({ points })}
         options={POINT_OPTIONS.map((value) => ({ value, label: formatShortCount(value), name: `${formatCount(value)} points` }))}
       />
+      <Segmented legend="Point size" value={props.pointSize} onChange={props.setPointSize} options={SIZE_OPTIONS} />
+      <Segmented legend="Brightness" value={props.exposure} onChange={props.setExposure} options={EXPOSURE_OPTIONS} />
       <Segmented legend="Cut" value={state.cut} onChange={(cut) => update({ cut })} options={CUT_OPTIONS} />
       <div className="inline-controls">
         <div className="stepper" role="group" aria-labelledby="z-label">
@@ -293,7 +313,7 @@ export function ViewSettings({ state, update, autoRotate, setAutoRotate, onReset
         <label className="toggle">
           <input type="checkbox" checked={autoRotate} onChange={(event) => setAutoRotate(event.target.checked)} />
           <span className="toggle-track" aria-hidden="true" />
-          Turn slowly
+          Orbit when idle
         </label>
         <button type="button" className="button button-quiet" onClick={onResetView}>
           Reset view

@@ -196,6 +196,17 @@ output {
   opacity: 0;
 }
 
+/* Text over the plate: a soft dark band behind the top and bottom bars, for when the cloud fills the frame. */
+.topbar,
+.bottom-bar {
+  background: linear-gradient(to var(--band-to), rgba(11, 12, 14, 0.72), rgba(11, 12, 14, 0));
+}
+.topbar {
+  --band-to: bottom;
+}
+.bottom-bar {
+  --band-to: top;
+}
 .topbar {
   position: relative;
   z-index: 1;
@@ -205,7 +216,7 @@ output {
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--s5);
-  padding: var(--s5) var(--s6) 0;
+  padding: var(--s5) var(--s6);
   pointer-events: none;
 }
 .topbar > * {
@@ -350,7 +361,7 @@ output {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: end;
   gap: var(--s5);
-  padding: 0 var(--s6) var(--s5);
+  padding: var(--s6) var(--s6) var(--s5);
   pointer-events: none;
 }
 .bottom-bar > * {
@@ -1280,6 +1291,9 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 .compact-strip .scale-line {
   transform-origin: right;
 }
+.compact-strip .measure-button {
+  pointer-events: auto;
+}
 
 .sheet {
   --peek: 100px;
@@ -1439,6 +1453,11 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
     opacity: 0;
   }
 }
+.measure-label[data-side="left"] {
+  padding: 0 var(--s4) 0 0;
+  translate: calc(-100% - 10px) -50%;
+  text-align: right;
+}
 .measure-label[data-phase="spread"] {
   opacity: 0;
 }
@@ -1460,17 +1479,9 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   padding: 0 var(--s5) 0 var(--s6);
   pointer-events: auto;
 }
-.story-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
 .story-count {
   font-size: 0.875rem;
   color: var(--ink-3);
-}
-.story-close {
-  margin-right: calc(-1 * var(--s2));
 }
 .story-body {
   display: grid;
@@ -1570,7 +1581,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   opacity: 1;
 }
 .balmer-label {
-  font-size: 9px;
+  font-size: 10px;
   fill: var(--ink-3);
   font-family: var(--sans);
 }
@@ -1601,7 +1612,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   border-top: 1px solid var(--rule);
   border-radius: 14px 14px 0 0;
 }
-.app[data-compact] .story-head {
+.app[data-compact] .story-count {
   display: none;
 }
 .app[data-compact] .story-body {
