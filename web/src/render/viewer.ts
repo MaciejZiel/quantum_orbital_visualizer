@@ -3,6 +3,7 @@
 // never per frame.
 
 import { energyGap } from "../physics/dynamics";
+import { overlapIntegral } from "../physics/molecule";
 import { type QuantumState, radialExtent, realSphericalHarmonic, wavefunctionFactors } from "../physics/orbital";
 import { acceptance, type CloudSpec } from "../physics/sampler";
 import { SamplerPool } from "../sampling/pool";
@@ -58,6 +59,8 @@ export interface Scene {
   exposure: number;
   /** Sprite size relative to the default. */
   pointSize: number;
+  /** H2+: draw the (1s) cloud as sigma or sigma* around two protons this far apart (a0). */
+  molecule: { bond: number; bonding: 1 | -1 } | null;
   /** Story mode: show only this many points, growing from the count shown before. */
   reveal: number | null;
 }
@@ -99,6 +102,9 @@ export interface ViewerStatus {
   emitting: boolean;
   measurement: Measurement | null;
 }
+
+// A molecule appears with its protons this far apart (a0) and pulls them in.
+const MOLECULE_ENTRY_BOND = 9;
 
 interface Cloud {
   key: string;
@@ -200,6 +206,8 @@ export class Viewer {
   private lastInput = 0;
   /** Wheel zoom eases towards this, keeping the point under the cursor in place. */
   private zoomTarget: { zoom: number; x: number; y: number } | null = null;
+  /** Shown proton distance (a0); eases towards the scene's. */
+  private bond = MOLECULE_ENTRY_BOND;
   private reveal: { from: number; to: number; started: number; ms: number } | null = null;
   private measurement: { at: [number, number, number]; rA0: number; started: number; reduced: boolean } | null = null;
   private disposed = false;
@@ -231,6 +239,11 @@ export class Viewer {
 
   get workers(): number {
     return this.pool.size;
+  }
+
+  /** Proton distance on screen (a0), read by the energy curve every frame. */
+  get shownBond(): number {
+    return this.scene?.molecule ? this.bond : Number.NaN;
   }
 
   /** Relative phase dE t of the superposition, read by the radial plot every frame. */
@@ -273,6 +286,7 @@ export class Viewer {
     }
     if (before && before.reducedMotion !== scene.reducedMotion && scene.reducedMotion) this.velocity = { yaw: 0, pitch: 0 };
     if (scene.reveal !== (before?.reveal ?? null)) this.setReveal(scene, before);
+    if (scene.molecule && !before?.molecule) this.bond = scene.reducedMotion ? scene.molecule.bond : MOLECULE_ENTRY_BOND;
     this.requestFrame();
   }
 
@@ -304,7 +318,7 @@ export class Viewer {
   measure(): boolean {
     const cloud = this.current;
     const scene = this.scene;
-    if (!cloud?.sample || !scene || this.transition) return false;
+    if (!cloud?.sample || !scene || this.transition || scene.molecule) return false;
     const look = this.look(cloud, cloud.filled, this.spriteScale(scene, cloud.capacity));
     const count = cloud.sample.length / 5;
     for (let tries = 0; tries < 500; tries++) {
@@ -454,7 +468,10 @@ export class Viewer {
         this.transition = null;
       } else {
         // A morph pairs point i of both clouds, so the old one must hold every point.
-        const kind = this.previous.capacity === cloud.capacity && this.previous.filled >= cloud.capacity ? "morph" : "fade";
+        // H2+ moves its points off the centre in the shader, which a morph would undo.
+        const pairs = this.previous.capacity === cloud.capacity && this.previous.filled >= cloud.capacity;
+        const molecular = this.scene?.molecule || this.previous.spec.scale !== undefined;
+        const kind = pairs && !molecular ? "morph" : "fade";
         this.transition = { kind, started: performance.now() };
       }
     } else {
@@ -507,6 +524,7 @@ export class Viewer {
     const coasting = Math.abs(this.velocity.yaw) + Math.abs(this.velocity.pitch) > 1e-4;
     const now = performance.now();
     const revealing = this.reveal !== null && now - this.reveal.started < this.reveal.ms;
+    const bonding = scene.molecule !== null && Math.abs(this.bond - scene.molecule.bond) > 1e-3;
     return (
       (scene.autoRotate && !this.dragging) ||
       evolving ||
@@ -518,6 +536,7 @@ export class Viewer {
       this.intro !== null ||
       this.measurement !== null ||
       revealing ||
+      bonding ||
       now < this.layoutUntil
     );
   }
@@ -578,6 +597,12 @@ export class Viewer {
       const decay = Math.exp(-dt / 0.3);
       this.velocity.yaw *= decay;
       this.velocity.pitch *= decay;
+    }
+    if (scene.molecule) {
+      // Slow on entry so the protons are seen approaching, quick to follow the slider after.
+      const gap = scene.molecule.bond - this.bond;
+      const tau = Math.abs(gap) > 1.5 ? 0.55 : 0.12;
+      this.bond = scene.reducedMotion || Math.abs(gap) < 1e-3 ? scene.molecule.bond : this.bond + gap * (1 - Math.exp(-dt / tau));
     }
     const beating = this.current !== null && this.current.gap > 0;
     if (beating && (scene.playing || this.emission)) this.phase += ((2 * Math.PI) / BEAT_SECONDS) * dt;
@@ -641,8 +666,9 @@ export class Viewer {
     const sampled = cloud.spec.amplitudes;
     const mixed = sampled[1] > 0;
     const shown: [number, number] = mixed ? [Math.sqrt(this.weight), Math.sqrt(1 - this.weight)] : [1, 0];
-    // About half the sampled points of a superposition are shown at any time.
-    const proposal = mixed ? 2 : 1;
+    // About half the sampled points of a superposition are shown at any time; of H2+, (1 +- S) / 2.
+    const molecule = this.scene?.molecule;
+    const proposal = molecule ? 2 / (1 + molecule.bonding * overlapIntegral(this.bond)) : mixed ? 2 : 1;
     // Same exposure rule as the desktop renderer: a scene unit spans (height / 2) * f / d
     // pixels and a sprite pointScale / d, so depth cancels.
     const focal = focalLength(this.cssWidth, this.cssHeight);
@@ -686,6 +712,19 @@ export class Viewer {
       }
     } else {
       draws.push({ buffer: current.buffer, count: shown, look: lookCurrent, morph: 1 });
+    }
+    if (scene.molecule) {
+      const S = overlapIntegral(this.bond);
+      const h = (this.bond / 2) * current.scale;
+      const sign = scene.molecule.bonding;
+      for (const d of draws) if (d.buffer === current.buffer) d.molecule = [h, sign, 1 / Math.sqrt(2 * (1 + sign * S)), current.scale];
+      draws.push({
+        buffer: current.buffer,
+        count: 2,
+        look: lookCurrent,
+        morph: 1,
+        markers: { positions: [[0, 0, h], [0, 0, -h]], color: [2.4, 1.9, 1.5], size: 7 * this.dpr },
+      });
     }
     if (this.intro) {
       if (this.intro.started === null) this.intro.started = now;
