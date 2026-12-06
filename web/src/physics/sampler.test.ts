@@ -191,4 +191,18 @@ describe("superpositions", () => {
     expect(() => superposition(s1, s1, 0.5, 1)).toThrow(RangeError);
     expect(() => superposition(s1, p0, 1.5, 1)).toThrow(RangeError);
   });
+
+  it("uses a given scale, so screened orbitals of one atom share their true sizes", () => {
+    const count = 20_000;
+    const uniforms = randomUniforms(3, 0, count);
+    const spec = { ...single({ n: 2, l: 1, m: 0 }, 3.25), scale: 0.05 };
+    const cloud = sampleCloud(spec, uniforms);
+    expect(cloud.scale).toBe(0.05);
+    let sum = 0;
+    for (let i = 0; i < count; i++) {
+      const o = i * 5;
+      sum += Math.hypot(cloud.points[o], cloud.points[o + 1], cloud.points[o + 2]) / 0.05;
+    }
+    expect(sum / count).toBeCloseTo(meanRadius(2, 1, 3.25), 1);
+  });
 });

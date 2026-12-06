@@ -53,9 +53,11 @@ const REAL_ORBITAL_NAMES = new Map<string, string>([
 ]);
 
 export function validateQuantumNumbers(n: number, l: number, m: number, z = 1): void {
-  if (!Number.isInteger(n) || !Number.isInteger(l) || !Number.isInteger(m) || !Number.isInteger(z)) {
-    throw new RangeError(`quantum numbers must be integers, got n=${n} l=${l} m=${m} Z=${z}`);
+  if (!Number.isInteger(n) || !Number.isInteger(l) || !Number.isInteger(m)) {
+    throw new RangeError(`quantum numbers must be integers, got n=${n} l=${l} m=${m}`);
   }
+  // Z may be an effective (screened) charge in the atom view, so any real value >= 1.
+  if (!Number.isFinite(z)) throw new RangeError(`Z must be a number, got ${z}`);
   if (n < 1) throw new RangeError(`n must be at least 1, got ${n}`);
   if (n > MAX_N) throw new RangeError(`n must be at most ${MAX_N}, got ${n}`);
   if (l < 0 || l > n - 1) throw new RangeError(`l must be between 0 and ${n - 1}, got ${l}`);

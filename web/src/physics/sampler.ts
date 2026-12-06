@@ -35,6 +35,8 @@ export interface CloudSpec {
   states: [QuantumState] | [QuantumState, QuantumState];
   /** Real amplitudes a, b with a^2 + b^2 = 1; b = 0 for a single state. */
   amplitudes: [number, number];
+  /** Scene units per a0, when several clouds must share one scale (the atom view). */
+  scale?: number;
 }
 
 /** One uniform in [0, 1) per point for each coordinate, plus one to pick the component. */
@@ -70,6 +72,7 @@ export function superposition(first: QuantumState, second: QuantumState, weight:
 
 /** Scene units per a0 for a spec: the larger state sets the scale, so both fit. */
 export function specScale(spec: CloudSpec): number {
+  if (spec.scale !== undefined) return spec.scale;
   let largest = spec.states[0];
   for (const state of spec.states) {
     if (radialExtent(state.n, state.l, spec.z) > radialExtent(largest.n, largest.l, spec.z)) largest = state;

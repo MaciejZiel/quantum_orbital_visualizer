@@ -120,4 +120,12 @@ describe("validation", () => {
     expect(() => validateQuantumNumbers(7, 6, -6, 1)).not.toThrow();
     expect(() => validateQuantumNumbers(1, 0, 0, 10)).not.toThrow();
   });
+
+  it("accepts a non-integer effective charge for screened atoms, but not below 1", () => {
+    expect(() => validateQuantumNumbers(2, 1, 0, 3.25)).not.toThrow();
+    expect(() => validateQuantumNumbers(2, 1, 0, 0.5)).toThrow(RangeError);
+    expect(() => validateQuantumNumbers(2, 1, 0, Number.NaN)).toThrow(RangeError);
+    // Hydrogen-like scaling: <r> = (3n^2 - l(l+1)) / 2Z holds for any Z.
+    expect(meanRadius(2, 1, 3.25)).toBeCloseTo(5 / 3.25, 12);
+  });
 });
