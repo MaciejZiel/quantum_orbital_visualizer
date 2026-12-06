@@ -256,3 +256,39 @@ def test_gl_watchdog_starts_at_the_first_paint_not_at_show(qtbot) -> None:
     assert not viewport._gl_watchdog.isActive()
     viewport.eventFilter(viewport._gl_widget, QPaintEvent(QRect(0, 0, 10, 10)))
     assert viewport._gl_watchdog.isActive()
+
+def test_software_viewport_skips_resampling_beyond_its_point_limit(qtbot, sample_calls) -> None:
+    viewport = OrbitalViewport()
+    qtbot.addWidget(viewport)
+    viewport.apply_parameters(OrbitalParameters(particle_count=50_000))
+    viewport.apply_parameters(OrbitalParameters(particle_count=60_000))
+    assert len(sample_calls) == 1
+
+
+def test_minimised_window_stops_the_animation(software, qtbot) -> None:
+    software.set_auto_rotate(True)
+    software.show()
+    qtbot.waitExposed(software)
+    software.showMinimized()
+    qtbot.waitUntil(lambda: software.isMinimized(), timeout=1000)
+    assert not software.animation_active()
+    software.showNormal()
+    qtbot.waitUntil(lambda: software.animation_active(), timeout=1000)
+
+
+def test_second_button_does_not_hijack_or_end_a_drag(software, qtbot) -> None:
+    from PySide6.QtCore import QPoint, Qt
+
+    software.show()
+    qtbot.waitExposed(software)
+    start = QPoint(200, 200)
+    qtbot.mousePress(software, Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mousePress(software, Qt.MouseButton.RightButton, pos=start)
+    qtbot.mouseRelease(software, Qt.MouseButton.RightButton, pos=start)
+    yaw = software.camera.yaw
+    pan = (software.camera.pan_x, software.camera.pan_y)
+    qtbot.mouseMove(software, QPoint(260, 200))
+    assert software.camera.yaw > yaw
+    assert (software.camera.pan_x, software.camera.pan_y) == pan
+    qtbot.mouseRelease(software, Qt.MouseButton.LeftButton, pos=QPoint(260, 200))
+    assert not software.is_dragging()
