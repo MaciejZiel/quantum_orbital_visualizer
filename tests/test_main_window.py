@@ -40,3 +40,12 @@ def test_window_refits_to_the_screen_it_opens_on(qtbot) -> None:
     assert window.height() <= 864 * 0.85
     window.fit_to(QRect(0, 0, 3840, 2160))
     assert (window.width(), window.height()) == (1460, 920)
+
+
+def test_first_show_keeps_a_size_that_already_fits(qtbot) -> None:
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.resize(760, 560)
+    window.show()
+    qtbot.waitExposed(window)
+    assert (window.width(), window.height()) == (760, 560)

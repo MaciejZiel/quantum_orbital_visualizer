@@ -53,7 +53,9 @@ class MainWindow(QMainWindow):
         # the window opens on.
         if not self._fitted_on_show:
             self._fitted_on_show = True
-            self.fit_to(self.screen().availableGeometry())
+            available = self.screen().availableGeometry()
+            if self.width() > available.width() or self.height() > available.height():
+                self.fit_to(available)
         super().showEvent(event)
 
     def _bind_controls(self) -> None:
