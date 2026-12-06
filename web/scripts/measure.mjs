@@ -12,8 +12,8 @@ import { chromium } from "playwright";
 const [base = "http://127.0.0.1:5138/", executablePath] = process.argv.slice(2);
 const VIEWPORT = { width: 1440, height: 900 };
 const SCENES = [
-  ...[250_000, 500_000, 1_000_000, 2_000_000].map((points) => ({ name: "3d xz", hash: `o=3,2,1&pts=${points}`, points })),
-  ...[1_000_000, 2_000_000].map((points) => ({ name: "2p z + 3d z², time running", hash: `p=2,1,0+3,2,0&pts=${points}`, points })),
+  ...[500_000, 1_000_000, 2_000_000, 4_000_000].map((points) => ({ name: "3d xz", hash: `o=3,2,1&pts=${points}`, points })),
+  ...[2_000_000, 4_000_000].map((points) => ({ name: "2p z + 3d z², time running", hash: `p=2,1,0+3,2,0&pts=${points}`, points })),
 ];
 const RUNS = 3;
 
