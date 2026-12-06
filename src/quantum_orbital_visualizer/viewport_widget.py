@@ -1,19 +1,25 @@
 from __future__ import annotations
 
-import math
 import os
-import time
+from collections.abc import Mapping
 from dataclasses import replace
 
 import numpy as np
-from PySide6.QtCore import QPointF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPaintEvent, QPen, QWheelEvent
+from PySide6.QtCore import QTimer, Signal
+from PySide6.QtGui import QImage, QPainter, QPaintEvent
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
+from .camera import OrbitCamera
+from .interaction import OrbitInteraction
 from .orbital_parameters import OrbitalParameters
 from .orbital_sampler import sample_orbital_cloud
-from .renderer_widget import OrbitalRendererWidget, _model_matrix
+from .renderer_widget import OrbitalRendererWidget, brightness_gain
 
+# The NumPy rasteriser redraws every point on the CPU each frame; 12k keeps it near 30 fps.
+SOFTWARE_POINT_LIMIT = 12_000
+_HEADLESS_PLATFORMS = {"offscreen", "minimal", "minimalegl", "linuxfb", "vnc"}
+_BACKGROUND = np.array([0.02, 0.008, 0.04], dtype=np.float32)
+_NUCLEUS_COLOR = np.array([1.0, 0.97, 0.95], dtype=np.float32)
 _SPLAT_KERNEL: tuple[tuple[int, int, float], ...] = (
     (0, 0, 0.72),
     (-1, 0, 0.30),
@@ -27,403 +33,227 @@ _SPLAT_KERNEL: tuple[tuple[int, int, float], ...] = (
 )
 
 
-class SoftwareOrbitalWidget(QWidget):
+def choose_backend(env: Mapping[str, str]) -> str:
+    """OpenGL unless software is forced or the Qt platform has no windowing GL."""
+    if env.get("QOV_FORCE_SOFTWARE", "").lower() in {"1", "true", "yes"}:
+        return "software"
+    if env.get("QT_QPA_PLATFORM", "").lower() in _HEADLESS_PLATFORMS:
+        return "software"
+    return "gl"
+
+
+class SoftwareOrbitalWidget(OrbitInteraction, QWidget):
+    """Fallback renderer: splats up to SOFTWARE_POINT_LIMIT points into a NumPy image."""
+
     zoom_changed = Signal(float)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, camera: OrbitCamera | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("viewportSoftware")
-        self.setMinimumSize(840, 680)
-        self.setMouseTracking(True)
-
-        self._parameters = OrbitalParameters()
-        self._cloud = np.zeros((0, 7), dtype="f4")
-        self._yaw = math.radians(28.0)
-        self._pitch = math.radians(-18.0)
-        self._pan_x = 0.0
-        self._pan_y = 0.0
-        self._zoom_multiplier = 1.0
-        self._distance = 4.2
-        self._auto_rotate = True
-        self._rotation_speed = math.radians(38.0)
-        self._last_frame_time = time.perf_counter()
-        self._interaction_anchor: QPointF | None = None
-        self._interaction_mode: str | None = None
-        self._frame_image: QImage | None = None
+        self._init_interaction(camera, frame_interval_ms=33)
+        self._cloud = np.zeros((0, 7), dtype=np.float32)
+        self._gain = 1.0
+        self._glow = 0.72
+        self._contrast = 0.58
+        self._frame: QImage | None = None
         self._frame_dirty = True
-        self._motion_decay_until = 0.0
 
-        self._animation_timer = QTimer(self)
-        self._animation_timer.setInterval(33)
-        self._animation_timer.timeout.connect(self._advance_animation)
-        self._animation_timer.start()
-        self._update_cloud()
+    def set_cloud(self, cloud: np.ndarray) -> None:
+        self._cloud = cloud[:SOFTWARE_POINT_LIMIT]
+        self._gain = brightness_gain(self._cloud, SOFTWARE_POINT_LIMIT)
+        self._camera_moved()
+
+    def point_count(self) -> int:
+        return len(self._cloud)
+
+    def set_shading(self, glow: float, contrast: float) -> None:
+        self._glow = glow
+        self._contrast = contrast
+        self._camera_moved()
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        super().paintEvent(event)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        frame = self._frame_image
-        buffer_width, buffer_height = self._buffer_dimensions(self.width(), self.height())
-        if (
-            self._frame_dirty
-            or frame is None
-            or frame.width() != buffer_width
-            or frame.height() != buffer_height
-        ):
-            frame = self._build_frame_image(buffer_width, buffer_height)
-            self._frame_image = frame
+        # Render at reduced resolution while the view moves, sharper when it is still.
+        scale = 0.45 if (self.animation_active() or self.is_dragging()) else 0.75
+        width = max(320, int(self.width() * scale))
+        height = max(240, int(self.height() * scale))
+        frame = self._frame
+        if self._frame_dirty or frame is None or frame.size().toTuple() != (width, height):
+            rgb = self.render_image(width, height)
+            rgba = np.empty((height, width, 4), dtype=np.uint8)
+            rgba[..., :3] = (rgb * 255.0).astype(np.uint8)
+            rgba[..., 3] = 255
+            frame = QImage(rgba.data, width, height, width * 4, QImage.Format.Format_RGBA8888)
+            self._frame = frame.copy()
             self._frame_dirty = False
 
-        painter.drawImage(self.rect(), frame)
-        self._draw_overlay(painter, "Software preview mode")
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(self.rect(), self._frame)
+        painter.end()
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._interaction_mode = "orbit"
-            self._interaction_anchor = event.position()
-            self._mark_frame_dirty()
-            event.accept()
-            return
+    def render_image(self, width: int, height: int) -> np.ndarray:
+        """Return an (height, width, 3) float32 RGB image in [0, 1]."""
+        accum = np.zeros((height * width, 3), dtype=np.float32)
 
-        if event.button() in {Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton}:
-            self._interaction_mode = "pan"
-            self._interaction_anchor = event.position()
-            self._mark_frame_dirty()
-            event.accept()
-            return
+        if len(self._cloud):
+            xy, visible, depth = self.camera.project(self._cloud[:, :3], width, height)
+            weights = self._cloud[:, 6]
+            energy = np.clip((weights / np.maximum(depth, 1e-3)) ** 1.08, 0.08, 2.7) * self._gain
+            self._splat(accum, xy[visible], self._cloud[visible, 3:6], energy[visible], width)
 
-        super().mousePressEvent(event)
+        nucleus_xy, nucleus_visible, _ = self.camera.project(np.zeros((1, 3)), width, height)
+        if nucleus_visible[0]:
+            self._splat(accum, nucleus_xy, _NUCLEUS_COLOR[None, :], np.array([0.55]), width)
 
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if not self._interaction_anchor or not self._interaction_mode:
-            super().mouseMoveEvent(event)
-            return
+        exposure = 0.6 + 0.6 * self._glow
+        light = 1.0 - np.exp(-accum.reshape(height, width, 3) * exposure)
+        gamma = 1.2 - 0.42 * self._contrast  # same curve as the fragment shader
+        return np.power(np.clip(_BACKGROUND + light, 0.0, 1.0), gamma).astype(np.float32)
 
-        delta = event.position() - self._interaction_anchor
-        self._interaction_anchor = event.position()
-
-        if self._interaction_mode == "orbit":
-            self._yaw += delta.x() * 0.008
-            self._pitch = float(np.clip(self._pitch + delta.y() * 0.008, -1.35, 1.35))
-        elif self._interaction_mode == "pan":
-            self._pan_x += delta.x() * 0.0025
-            self._pan_y -= delta.y() * 0.0025
-
-        self._mark_frame_dirty()
-        self.update()
-        event.accept()
-
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        self._interaction_mode = None
-        self._interaction_anchor = None
-        self._motion_decay_until = time.perf_counter() + 0.25
-        self._mark_frame_dirty()
-        event.accept()
-
-    def wheelEvent(self, event: QWheelEvent) -> None:
-        step_delta = event.angleDelta().y() / 120.0
-        zoom_multiplier = float(
-            np.clip(self._zoom_multiplier * (1.0 + step_delta * 0.08), 0.2, 2.0)
-        )
-        self.set_zoom_multiplier(zoom_multiplier)
-        event.accept()
-
-    def reset_camera(self) -> None:
-        self._yaw = math.radians(28.0)
-        self._pitch = math.radians(-18.0)
-        self._pan_x = 0.0
-        self._pan_y = 0.0
-        self._mark_frame_dirty()
-        self.set_zoom_multiplier(1.0)
-
-    def set_auto_rotate(self, enabled: bool) -> None:
-        self._auto_rotate = enabled
-
-    def set_rotation_speed(self, slider_value: int) -> None:
-        self._rotation_speed = math.radians(slider_value * 1.25)
-
-    def set_zoom_multiplier(self, zoom_multiplier: float) -> None:
-        clamped_zoom = float(np.clip(zoom_multiplier, 0.2, 2.0))
-        self._zoom_multiplier = clamped_zoom
-        self._distance = float(4.2 / math.sqrt(clamped_zoom))
-        self._mark_frame_dirty()
-        self.zoom_changed.emit(clamped_zoom)
-        self.update()
-
-    def apply_parameters(self, parameters: OrbitalParameters) -> None:
-        requires_cloud_update = parameters.sampling_key() != self._parameters.sampling_key()
-
-        self._parameters = parameters
-        if requires_cloud_update:
-            self._update_cloud()
-        self._mark_frame_dirty()
-        self.update()
-
-    def _advance_animation(self) -> None:
-        current_time = time.perf_counter()
-        delta_time = min(current_time - self._last_frame_time, 0.05)
-        self._last_frame_time = current_time
-
-        if self._auto_rotate and self._interaction_mode is None:
-            self._yaw += self._rotation_speed * delta_time
-            self._mark_frame_dirty()
-            self.update()
-
-    def _update_cloud(self) -> None:
-        preview_particles = min(self._parameters.particle_count, 12_000)
-        preview_parameters = replace(self._parameters, particle_count=preview_particles)
-        self._cloud = sample_orbital_cloud(preview_parameters)
-        self._mark_frame_dirty()
-
-    def _mark_frame_dirty(self) -> None:
-        self._frame_dirty = True
-
-    def _buffer_dimensions(self, width: int, height: int) -> tuple[int, int]:
-        moving = (
-            self._interaction_mode is not None or time.perf_counter() < self._motion_decay_until
-        )
-        render_scale = 0.42 if (self._auto_rotate or moving) else 0.72
-        return max(360, int(width * render_scale)), max(240, int(height * render_scale))
-
-    def _build_frame_image(self, width: int, height: int) -> QImage:
-        image = QImage(width, height, QImage.Format.Format_RGBA8888)
-        if self._cloud.size == 0:
-            image.fill(QColor("#05010b"))
-            return image
-
-        rgb = self._rasterize_cloud(width, height)
-
-        rgba = np.empty((height, width, 4), dtype=np.uint8)
-        rgba[..., :3] = np.clip(rgb * 255.0, 0.0, 255.0).astype(np.uint8)
-        rgba[..., 3] = 255
-        return QImage(
-            rgba.data,
-            width,
-            height,
-            width * 4,
-            QImage.Format.Format_RGBA8888,
-        ).copy()
-
-    def _rasterize_cloud(self, width: int, height: int) -> np.ndarray:
-        model = _model_matrix(self._yaw, self._pitch, self._pan_x, self._pan_y).astype(np.float32)
-        points = self._cloud[:, :3]
-        colors = self._cloud[:, 3:6]
-        weights = self._cloud[:, 6]
-
-        homogenous = np.concatenate(
-            (points, np.ones((points.shape[0], 1), dtype=np.float32)),
-            axis=1,
-        )
-        world = (model @ homogenous.T).T[:, :3]
-        world[:, :2] *= 1.45
-        world[:, 2] *= 1.18
-        camera_z = world[:, 2] - self._distance
-        visible = camera_z < -0.2
-
-        background = np.empty((height, width, 3), dtype=np.float32)
-        background[:] = np.array([0.02, 0.008, 0.04], dtype=np.float32)
-        if not np.any(visible):
-            return background
-
-        world = world[visible]
-        camera_z = camera_z[visible]
-        colors = colors[visible]
-        weights = weights[visible]
-
-        focal_length = min(width, height) * 0.92
-        screen_x = world[:, 0] / -camera_z * focal_length + width * 0.5
-        screen_y = -world[:, 1] / -camera_z * focal_length + height * 0.5
-        point_energy = np.clip((weights / (-camera_z)) ** 1.08, 0.08, 2.7).astype(np.float32)
-
-        pixel_x = np.rint(screen_x).astype(np.int32)
-        pixel_y = np.rint(screen_y).astype(np.int32)
-        inside = (pixel_x >= -2) & (pixel_x < width + 2) & (pixel_y >= -2) & (pixel_y < height + 2)
-        if not np.any(inside):
-            return background
-
-        pixel_x = pixel_x[inside]
-        pixel_y = pixel_y[inside]
-        colors = colors[inside]
-        point_energy = point_energy[inside]
-
-        flat_size = width * height
-        flat_r = np.zeros(flat_size, dtype=np.float32)
-        flat_g = np.zeros(flat_size, dtype=np.float32)
-        flat_b = np.zeros(flat_size, dtype=np.float32)
-        flat_e = np.zeros(flat_size, dtype=np.float32)
-
-        for offset_x, offset_y, weight in _SPLAT_KERNEL:
+    @staticmethod
+    def _splat(
+        accum: np.ndarray, xy: np.ndarray, colors: np.ndarray, energy: np.ndarray, width: int
+    ) -> None:
+        height = accum.shape[0] // width
+        pixel_x = np.rint(xy[:, 0]).astype(np.int64)
+        pixel_y = np.rint(xy[:, 1]).astype(np.int64)
+        weighted = colors * energy[:, None]
+        for offset_x, offset_y, kernel_weight in _SPLAT_KERNEL:
             target_x = pixel_x + offset_x
             target_y = pixel_y + offset_y
-            valid = (target_x >= 0) & (target_x < width) & (target_y >= 0) & (target_y < height)
-            if not np.any(valid):
+            inside = (target_x >= 0) & (target_x < width) & (target_y >= 0) & (target_y < height)
+            if not np.any(inside):
                 continue
-
-            flat_index = target_y[valid] * width + target_x[valid]
-            contribution = point_energy[valid] * weight
-            flat_r += np.bincount(
-                flat_index,
-                weights=colors[valid, 0] * contribution,
-                minlength=flat_size,
-            ).astype(np.float32)
-            flat_g += np.bincount(
-                flat_index,
-                weights=colors[valid, 1] * contribution,
-                minlength=flat_size,
-            ).astype(np.float32)
-            flat_b += np.bincount(
-                flat_index,
-                weights=colors[valid, 2] * contribution,
-                minlength=flat_size,
-            ).astype(np.float32)
-            flat_e += np.bincount(
-                flat_index,
-                weights=contribution * 0.9,
-                minlength=flat_size,
-            ).astype(np.float32)
-
-        accum = np.stack(
-            (
-                flat_r.reshape(height, width),
-                flat_g.reshape(height, width),
-                flat_b.reshape(height, width),
-            ),
-            axis=-1,
-        )
-        energy = flat_e.reshape(height, width)
-
-        nucleus_x = int(width * 0.5 + self._pan_x * 90.0)
-        nucleus_y = int(height * 0.5 - self._pan_y * 90.0)
-        for offset_x, offset_y, weight in _SPLAT_KERNEL[:9]:
-            target_x = nucleus_x + offset_x
-            target_y = nucleus_y + offset_y
-            if 0 <= target_x < width and 0 <= target_y < height:
-                strength = 0.55 * weight
-                accum[target_y, target_x, :] += (
-                    np.array([1.0, 0.97, 0.95], dtype=np.float32) * strength
+            index = target_y[inside] * width + target_x[inside]
+            contribution = weighted[inside] * kernel_weight
+            for channel in range(3):
+                accum[:, channel] += np.bincount(
+                    index, weights=contribution[:, channel], minlength=len(accum)
                 )
-                energy[target_y, target_x] += strength
 
-        glow = 1.0 - np.exp(-accum * np.array([1.04, 0.96, 1.16], dtype=np.float32))
-        violet_haze = np.clip(
-            energy[..., None] * np.array([0.02, 0.01, 0.07], dtype=np.float32), 0.0, 0.14
-        )
-        warm_highlight = np.clip(
-            energy[..., None] * np.array([0.12, 0.05, 0.0], dtype=np.float32), 0.0, 0.24
-        )
-        white_highlight = np.clip(energy[..., None] * 0.025, 0.0, 0.14)
-        rgb = np.clip(background + glow * 0.92 + violet_haze + warm_highlight, 0.0, 1.0)
-        rgb = rgb * (1.0 - white_highlight * 0.22) + white_highlight
-        return np.power(np.clip(rgb, 0.0, 1.0), 0.82).astype(np.float32)
-
-    def _draw_overlay(self, painter: QPainter, text: str) -> None:
-        overlay_rect = self.rect().adjusted(18, 18, -18, -18)
-        painter.setPen(QPen(QColor("#ecdfff")))
-        painter.setBrush(QColor(8, 4, 14, 176))
-        painter.drawRoundedRect(overlay_rect.left(), overlay_rect.top(), 220, 40, 12.0, 12.0)
-        painter.drawText(overlay_rect.left() + 14, overlay_rect.top() + 26, text)
+    def _camera_moved(self) -> None:
+        self._frame_dirty = True
+        self.update()
 
 
 class OrbitalViewport(QWidget):
-    zoom_changed = Signal(float)
+    """Picks a renderer, samples the cloud once per state and falls back to software."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    zoom_changed = Signal(float)
+    renderer_changed = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None, backend: str | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("viewport")
-        self.setMinimumSize(840, 680)
+        self.setMinimumSize(640, 520)
 
-        self._parameters = OrbitalParameters()
-        self._auto_rotate = True
-        self._rotation_speed_slider = 34
-        self._zoom_multiplier = 1.0
+        self._camera = OrbitCamera()
+        self._parameters: OrbitalParameters | None = None
+        self._gl_renderer_name = ""
+        self._gl_failure = ""
 
         self._stack = QStackedLayout(self)
         self._stack.setContentsMargins(0, 0, 0, 0)
-
-        self._software_widget = SoftwareOrbitalWidget(self)
+        self._software_widget = SoftwareOrbitalWidget(self, self._camera)
         self._software_widget.zoom_changed.connect(self.zoom_changed.emit)
 
         self._gl_widget: OrbitalRendererWidget | None = None
-        self._backend_check_timer = QTimer(self)
-        self._backend_check_timer.setSingleShot(True)
-        self._backend_check_timer.setInterval(250)
-        self._backend_check_timer.timeout.connect(self._ensure_visible_backend)
-
-        platform_name = os.environ.get("QT_QPA_PLATFORM", "").lower()
-        prefer_gl = os.environ.get("QOV_ENABLE_GL", "").lower() in {"1", "true", "yes"}
-        force_software = (
-            not prefer_gl
-            or os.environ.get("QOV_FORCE_SOFTWARE", "").lower() in {"1", "true", "yes"}
-            or platform_name in {"offscreen", "minimal", "minimalegl", "linuxfb"}
-        )
-        if not force_software:
-            self._gl_widget = OrbitalRendererWidget(self)
+        if (backend or choose_backend(os.environ)) == "gl":
+            self._gl_widget = OrbitalRendererWidget(self, self._camera)
             self._gl_widget.zoom_changed.connect(self.zoom_changed.emit)
             self._gl_widget.rendering_failed.connect(self._switch_to_software)
-            self._gl_widget.rendering_ready.connect(self._keep_gl_backend)
+            self._gl_widget.rendering_ready.connect(self._on_gl_ready)
             self._stack.addWidget(self._gl_widget)
-
         self._stack.addWidget(self._software_widget)
-        if self._gl_widget is not None:
-            self._stack.setCurrentWidget(self._gl_widget)
-        else:
-            self._stack.setCurrentWidget(self._software_widget)
+        self._stack.setCurrentWidget(self._gl_widget or self._software_widget)
 
-        self.apply_parameters(self._parameters)
-        self.set_auto_rotate(self._auto_rotate)
-        self.set_rotation_speed(self._rotation_speed_slider)
-        self.set_zoom_multiplier(self._zoom_multiplier)
+        # If Qt never calls initializeGL (no usable context), do not leave a blank view.
+        self._gl_watchdog = QTimer(self)
+        self._gl_watchdog.setSingleShot(True)
+        self._gl_watchdog.setInterval(1500)
+        self._gl_watchdog.timeout.connect(self._check_gl_started)
+
+        self.apply_parameters(OrbitalParameters())
+
+    @property
+    def backend(self) -> str:
+        return "gl" if self._gl_widget is not None else "software"
+
+    def description(self) -> str:
+        if self._parameters is None:
+            return ""
+        requested = self._parameters.particle_count
+        if self._gl_widget is not None:
+            name = self._gl_renderer_name or "starting"
+            return f"OpenGL ({name}), {requested // 1000}k points"
+        drawn = min(requested, SOFTWARE_POINT_LIMIT)
+        text = f"Software renderer (NumPy), {drawn // 1000}k of {requested // 1000}k points"
+        if self._gl_failure:
+            text += f". OpenGL unavailable: {self._gl_failure}"
+        return text
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        if self._gl_widget is not None and self._stack.currentWidget() is self._gl_widget:
-            self._backend_check_timer.start()
+        if self._gl_widget is not None and not self._gl_widget.is_ready():
+            self._gl_watchdog.start()
 
     def apply_parameters(self, parameters: OrbitalParameters) -> None:
+        resample = (
+            self._parameters is None or parameters.sampling_key() != self._parameters.sampling_key()
+        )
         self._parameters = parameters
-        if self._gl_widget is not None:
-            self._gl_widget.apply_parameters(parameters)
-        self._software_widget.apply_parameters(parameters)
+        if resample:
+            self._load_cloud()
+        self._active_widget().set_shading(parameters.glow, parameters.contrast)
 
     def set_auto_rotate(self, enabled: bool) -> None:
-        self._auto_rotate = enabled
-        if self._gl_widget is not None:
-            self._gl_widget.set_auto_rotate(enabled)
-        self._software_widget.set_auto_rotate(enabled)
+        for widget in self._widgets():
+            widget.set_auto_rotate(enabled)
 
     def set_rotation_speed(self, slider_value: int) -> None:
-        self._rotation_speed_slider = slider_value
-        if self._gl_widget is not None:
-            self._gl_widget.set_rotation_speed(slider_value)
-        self._software_widget.set_rotation_speed(slider_value)
+        for widget in self._widgets():
+            widget.set_rotation_speed(slider_value)
 
     def set_zoom_multiplier(self, zoom_multiplier: float) -> None:
-        self._zoom_multiplier = zoom_multiplier
-        if self._gl_widget is not None:
-            self._gl_widget.set_zoom_multiplier(zoom_multiplier)
-        self._software_widget.set_zoom_multiplier(zoom_multiplier)
+        self._active_widget().set_zoom_multiplier(zoom_multiplier)
 
     def reset_camera(self) -> None:
-        if self._gl_widget is not None:
-            self._gl_widget.reset_camera()
-        self._software_widget.reset_camera()
+        self._active_widget().reset_camera()
 
-    def _ensure_visible_backend(self) -> None:
+    def _widgets(self) -> list[OrbitInteraction]:
+        return [w for w in (self._gl_widget, self._software_widget) if w is not None]
+
+    def _active_widget(self) -> OrbitalRendererWidget | SoftwareOrbitalWidget:
+        return self._gl_widget or self._software_widget
+
+    def _load_cloud(self) -> None:
+        count = self._parameters.particle_count
+        if self._gl_widget is None:
+            count = min(count, SOFTWARE_POINT_LIMIT)
+        cloud = sample_orbital_cloud(replace(self._parameters, particle_count=count))
+        self._active_widget().set_cloud(cloud)
+        self.renderer_changed.emit(self.description())
+
+    def _on_gl_ready(self, renderer_name: str) -> None:
+        self._gl_watchdog.stop()
+        self._gl_renderer_name = renderer_name
+        self.renderer_changed.emit(self.description())
+
+    def _check_gl_started(self) -> None:
+        if self._gl_widget is not None and not self._gl_widget.is_ready():
+            self._switch_to_software(
+                self._gl_widget.failure_reason() or "no OpenGL context was created"
+            )
+
+    def _switch_to_software(self, reason: str) -> None:
         if self._gl_widget is None:
             return
-        if not self._gl_widget.is_ready():
-            self._switch_to_software(self._gl_widget.failure_reason())
-
-    def _keep_gl_backend(self) -> None:
-        if self._gl_widget is not None:
-            self._backend_check_timer.stop()
-            self._stack.setCurrentWidget(self._gl_widget)
-
-    def _switch_to_software(self, _reason: str = "") -> None:
-        self._backend_check_timer.stop()
+        self._gl_watchdog.stop()
+        self._gl_failure = reason
         self._stack.setCurrentWidget(self._software_widget)
-        if self._gl_widget is not None:
-            self._stack.removeWidget(self._gl_widget)
-            self._gl_widget.deleteLater()
-            self._gl_widget = None
+        self._stack.removeWidget(self._gl_widget)
+        self._gl_widget.deleteLater()
+        self._gl_widget = None
+        if self._parameters is not None:
+            self._load_cloud()
+            self._software_widget.set_shading(self._parameters.glow, self._parameters.contrast)

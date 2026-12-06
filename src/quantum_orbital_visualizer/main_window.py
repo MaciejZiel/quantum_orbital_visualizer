@@ -36,10 +36,12 @@ class MainWindow(QMainWindow):
         )
         self.control_panel.reset_button.clicked.connect(self.viewport.reset_camera)
         self.viewport.zoom_changed.connect(self._sync_zoom_slider)
+        self.viewport.renderer_changed.connect(self.control_panel.renderer_label.setText)
         self.viewport.apply_parameters(self.control_panel.current_parameters())
         self.viewport.set_auto_rotate(self.control_panel.auto_rotate_checkbox.isChecked())
         self.viewport.set_rotation_speed(self.control_panel.rotation_slider.value())
         self.viewport.set_zoom_multiplier(self.control_panel.zoom_slider.value() / 100.0)
+        self.control_panel.renderer_label.setText(self.viewport.description())
 
     def _sync_zoom_slider(self, zoom_multiplier: float) -> None:
         slider_value = round(zoom_multiplier * 100.0)
@@ -79,8 +81,8 @@ QGroupBox {
     font-weight: 600;
     border: 1px solid #2d183a;
     border-radius: 16px;
-    margin-top: 14px;
-    padding: 18px 14px 14px 14px;
+    margin-top: 12px;
+    padding: 14px 12px 10px 12px;
     background: rgba(10, 5, 16, 0.92);
 }
 QGroupBox::title {
@@ -93,7 +95,7 @@ QLabel {
     color: #f2eaff;
 }
 QComboBox, QSpinBox {
-    min-height: 36px;
+    min-height: 30px;
     border: 1px solid #3a2350;
     border-radius: 10px;
     background: #12081a;
@@ -123,7 +125,7 @@ QCheckBox::indicator:checked {
     border-color: #e6bcff;
 }
 QPushButton {
-    min-height: 40px;
+    min-height: 34px;
     border-radius: 12px;
     border: 1px solid #4d2f66;
     background: #1b0d27;

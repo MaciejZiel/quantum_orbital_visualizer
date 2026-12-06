@@ -39,8 +39,8 @@ class OrbitalControlPanel(QWidget):
         self._emit_timer.timeout.connect(self._emit_parameters_changed)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 20, 20, 20)
-        root.setSpacing(16)
+        root.setContentsMargins(20, 18, 20, 18)
+        root.setSpacing(12)
 
         title = QLabel("Hydrogen orbitals")
         title.setObjectName("panelTitle")
@@ -66,7 +66,7 @@ class OrbitalControlPanel(QWidget):
     def _build_quantum_group(self) -> QGroupBox:
         group = QGroupBox("Quantum state")
         layout = QFormLayout(group)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
 
         self.preset_combo = QComboBox()
         self.preset_combo.setPlaceholderText("Custom")
@@ -161,7 +161,7 @@ class OrbitalControlPanel(QWidget):
         container = QFrame()
         container.setObjectName("sliderRow")
         layout = QHBoxLayout(container)
-        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setContentsMargins(12, 6, 12, 6)
         layout.setSpacing(12)
 
         title = QLabel(label)
