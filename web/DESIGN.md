@@ -94,7 +94,7 @@ Two registers, kept apart:
 Mode: Operate. Standard web controls; the world lends type, palette, density and one
 signature move.
 
-**Signature move: the live caption.** "Fig. 1 1 000 000 positions from |ψ|², sampled in
+**Signature move: the live caption.** "Fig. 1 2 000 000 positions from |ψ|², sampled in
 380 ms on 4 workers." The caption, the scale bar and the metrics (fps, GPU ms, GPU name)
 are real measurements of this run, not decoration.
 
@@ -130,7 +130,8 @@ numbers inside sentences stay in STIX.
 
 | Role | Face | Size |
 | --- | --- | --- |
-| State name (h1) | STIX 500 | 2.75rem, "Hydrogen" lead in ink 3 |
+| State name (h1) | STIX 500 | 2.5rem, "Hydrogen" lead in ink 3 |
+| Tour step | STIX 500 / STIX | 1.75rem title, 1.1875rem text, measure ≤ 34ch |
 | Drawer headings | STIX 600 | 1.375rem |
 | Explanation | STIX | 1.0625rem, measure ≤ 68ch |
 | Captions, readout | STIX | 0.9375–1rem, tabular figures |
@@ -139,12 +140,19 @@ numbers inside sentences stay in STIX.
 
 ## Layout
 
-- **≥ 900 px:** the canvas is fixed and full-bleed. Two rails sit over it: controls on the
-  left (344 px), figures on the right (332 px), each with a gradient scrim behind it so text
-  stays legible over a large orbital. A bottom bar holds the caption, the scale bar and the
-  metrics. "How this works" opens a drawer from the right.
-- **< 900 px:** masthead at the top, caption and scale bar over the plate, and a bottom
-  sheet with State, Figures and About tabs.
+- **≥ 900 px:** the canvas is fixed and full-bleed and the cloud fills most of it. A top
+  bar holds the masthead (left) and Explore, the mode switch, Pin panels and How this works
+  (right). Two rails, controls on the left (344 px) and figures on the right (332 px), start
+  tucked into the screen edges with a small tab each; hovering or focusing a rail slides it
+  in (420 ms drawer curve) with its gradient scrim, and Pin panels keeps both open. A bottom
+  bar holds the caption, Measure position above the scale bar, and the metrics. Soft dark
+  bands behind the top and bottom bars keep their text legible when the cloud fills the
+  frame. "How this works" opens a drawer from the right.
+- **Explore:** the rails give way to the tour, in the left column, vertically centred; the
+  plate keeps the centre. Back, step dots and Next sit under the text.
+- **< 900 px:** masthead at the top with Explore beside it, caption, scale bar and Measure
+  over the plate, and a bottom sheet with State, Figures and About tabs. The tour replaces
+  the sheet with its own bottom card.
 - A rail that overflows scrolls, and fades out at the bottom until it is scrolled to the end.
 - The linked figures (angular glyphs, slice plane) are WebGL, drawn on a transparent canvas
   layered above the panels and clipped to the rail or sheet that holds them.
@@ -192,11 +200,20 @@ Every motion is a state change or the user's own hand.
 | Sheet | 460 ms in / 300 ms out | ease-drawer |
 | Editor reveal | 220 ms | ease-out, 6 px rise |
 | Photon emission | e^(−t/2.2 s), 11 s | physical decay |
+| First load: camera fly-in / condense from dust | 2800 / 2400 ms | ease-out cubic |
+| Idle orbit | 9°/s, eases in over 2.5 s after 2.5 s without input | smoothstep |
+| Wheel zoom | τ = 90 ms, towards the cursor | exponential in log zoom |
+| Rail peek | 420 ms in | ease-drawer |
+| Tour step text | 380–480 ms, 60 ms stagger | ease-out, 8 px rise |
+| Tour reveal (point count) | 1.2–4.5 s, longer for bigger jumps | ease-in-out in log count |
+| Measurement: collapse / hold / spread | 380 ms / 1.4 s / 1.1 s | ease-in / – / ease-out expo |
 
 Hover styles only under `(hover: hover) and (pointer: fine)`. Keyboard actions on the canvas
 are not animated beyond the camera itself.
 
-**Reduced motion:** no morphs (the new cloud replaces the old), no auto-rotate, transitions
+**Reduced motion:** no fly-in or condense, no morphs (the new cloud replaces the old), no
+auto-rotate, wheel zoom and tour reveals jump, a measurement shows the point without the
+collapse and spread, transitions
 limited to opacity and colour, the radial curve does not tween. Time evolution is the content,
 so it stays, but starts paused: it runs when the user presses Run.
 

@@ -6,13 +6,30 @@ nodes. Orange means ψ > 0 and blue means ψ < 0.
 
 It started as a desktop app (Python, PySide6, ModernGL), which is still here. The browser
 version in [`web/`](web) uses the same physics and adds what the desktop app cannot do:
-superpositions of two states that evolve in time, and the photon they emit.
+a short guided tour, superpositions of two states that evolve in time, the photon they
+emit, and a button that measures where the electron is.
 
 **Open it: [maciejziel.github.io/quantum_orbital_visualizer](https://maciejziel.github.io/quantum_orbital_visualizer/)**
 
-![2p z + 3d z² superposition: the cloud sloshes up and down once per beat, coloured by the phase of ψ, with the 656 nm Balmer α line marked on a spectrum](docs/web.gif)
+![The page loads, the cloud condenses out of dust, and the Explore tour starts: a dozen single positions of a 2p electron, then two million of them, then a 3d orbital, then 3d + 2p decaying with the 656 nm Balmer α line lit](docs/web.gif)
 
 ## The browser version
+
+The cloud fills the page. On first load the camera flies in while the points condense out
+of loose dust; when you leave it alone it turns slowly. The controls sit in two rails
+tucked into the screen edges: hover or focus a rail to look in, or pin both with
+**Pin panels**.
+
+**Explore** is a guided tour in seven steps, and the cloud follows each one: a dozen single
+positions of one electron, the probability cloud they build up, shape and sign, nodes seen
+in a slice, a superposition breathing, the photon it emits, and the four visible Balmer
+lines.
+
+**Measure position** draws one position from |ψ|² (from the points already sampled, with
+the same acceptance test the shader uses for a superposition). The cloud falls into that
+point with a flash, the page prints its distance from the nucleus, and the cloud spreads
+out again. It is one sample of the distribution, not a simulation of the measurement
+itself.
 
 Pick n, l and m, or one of the presets. The cloud morphs into the new state: point i of the
 new cloud uses the same random numbers as point i of the old one, so it slides from its
@@ -34,8 +51,11 @@ opens the same state, for example
 for Hβ.
 
 Drag to turn the cloud, right-drag or Shift-drag to pan, scroll or pinch to zoom,
-double-click to reset. On the keyboard: arrows turn, Shift with arrows pans, + and − zoom,
-0 resets.
+double-click to reset. The wheel zooms smoothly towards the cursor, from a whole 7s cloud
+down to the inside of one lobe; points grow a little as you close in so a close view stays
+dense. On the keyboard: arrows turn, Shift with arrows pans, + and − zoom, 0 resets, M
+measures. The View panel sets the point count (500 000 to 4 000 000; 2 000 000 on a
+desktop, 500 000 on a phone), the point size and the brightness.
 
 ### How it works
 
@@ -72,12 +92,17 @@ Chromium on the GPU at 1440×900 and 1×, median of three loads, measured with
 
 | Scene | Points | Sampling | Frame rate | GPU time per frame |
 | --- | ---: | ---: | ---: | ---: |
-| 3d xz | 250 000 | 298 ms | 60 fps | 2.4 ms |
-| 3d xz | 500 000 | 325 ms | 60 fps | 2.9 ms |
-| 3d xz | 1 000 000 | 488 ms | 60 fps | 2.8 ms |
-| 3d xz | 2 000 000 | 563 ms | 60 fps | 7.9 ms |
-| 2p z + 3d z², time running | 1 000 000 | 470 ms | 60 fps | 7.3 ms |
-| 2p z + 3d z², time running | 2 000 000 | 624 ms | 60 fps | 7.9 ms |
+| 3d xz | 500 000 | 532 ms | 60 fps | 2.8 ms |
+| 3d xz | 1 000 000 | 570 ms | 60 fps | 4.1 ms |
+| 3d xz | 2 000 000 | 805 ms | 60 fps | 6.2 ms |
+| 3d xz | 4 000 000 | 1453 ms | 60 fps | 10.4 ms |
+| 2p z + 3d z², time running | 2 000 000 | 870 ms | 60 fps | 6.4 ms |
+| 2p z + 3d z², time running | 4 000 000 | 1352 ms | 60 fps | 11.1 ms |
+
+These are with the default point size, which is larger than in the first version of the
+page, at the start zoom. 8 000 000 points ran at 43 fps (20.4 ms of GPU time), so the page
+stops at 4 000 000. Zoomed far into a lobe the sprites cover more of the screen and the
+GPU time grows.
 
 Sampling time runs from the request to the last point, on four workers, on a freshly
 loaded page. The display refresh rate caps the frame rate. GPU time comes from

@@ -27,7 +27,7 @@ developer under a delegated brief; reasons are in the README.
 Draw hydrogen orbitals as clouds of points sampled from |ψ<sub>nlm</sub>|², the same physics
 as the desktop app, in a browser tab with no install, and go one step further than the
 desktop app: superpositions of two states evolving in time, and the photon they emit.
-Success: changing n, l or m never freezes the page, a million points orbit at 60 fps on an
+Success: changing n, l or m never freezes the page, two million points orbit at 60 fps on an
 integrated GPU, and a reader can tell from the page alone what the colours and brightness
 mean and why a 2p + 3d superposition glows red.
 
