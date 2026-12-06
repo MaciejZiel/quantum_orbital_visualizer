@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "fixtures": "cd .. && uv run python web/scripts/make_fixtures.py"
+    "fixtures": "cd .. && uv run python web/scripts/make_fixtures.py",
+    "measure": "node scripts/measure.mjs"
   },
   "dependencies": {
     "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.1",
