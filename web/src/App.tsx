@@ -4,7 +4,7 @@ import { lcaoEnergy } from "./physics/molecule";
 import { meanRadius } from "./physics/orbital";
 import { type CloudSpec, single, superposition } from "./physics/sampler";
 import { RendererUnavailable } from "./render/renderer";
-import { type Scene, Viewer, type ViewerStatus } from "./render/viewer";
+import { type Scene, sceneKey, Viewer, type ViewerStatus } from "./render/viewer";
 import { type AppState, parseHash, serializeHash } from "./state";
 import { About } from "./ui/About";
 import { formatCount, signed } from "./ui/format";
@@ -101,6 +101,7 @@ export function App() {
     () => (step ? { ...state, ...step.state, ...(step.balmer ? { pair: balmerPair(BALMER_UPPER[balmer]) } : {}) } : state),
     [state, step, balmer],
   );
+  const stepKey = story === null ? "" : `${story}-${balmer}`;
   const reveal = step?.reveal === "few" ? 12 : step?.reveal === "all" ? shown.points : null;
   const { mode, orbital, pair, z } = shown;
   const specKey = mode === "orbital" ? JSON.stringify([orbital, z]) : mode === "molecule" ? "h2" : JSON.stringify([pair, z]);
@@ -126,21 +127,31 @@ export function App() {
       pointSize,
       reveal,
       molecule,
+      step: stepKey,
     };
     viewerRef.current?.setScene(scene);
     // biome-ignore lint: moleculeKey stands for molecule
-  }, [moleculeKey, spec, shown.weight, shown.seed, shown.points, shown.cut, playing, story, autoRotate, reducedMotion, reveal, exposure, pointSize]);
+  }, [stepKey, moleculeKey, spec, shown.weight, shown.seed, shown.points, shown.cut, playing, story, autoRotate, reducedMotion, reveal, exposure, pointSize]);
 
-  // Tour steps with a photon: let the new cloud arrive, then decay. Balmer steps through its lines.
+  // Tour steps with a photon: once the step's cloud is sampled and on screen, let it decay,
+  // then (Balmer) move on to the next line.
+  const emitted = useRef<string | null>(null);
+  const wantedKey = sceneKey({ spec, seed: shown.seed, points: shown.points });
+  const readyKey = status?.sampling && status.sampling.milliseconds !== null ? status.sampling.key : null;
   useEffect(() => {
-    if (!step?.emit) return;
-    const timer = window.setTimeout(() => viewerRef.current?.emit(true), 900);
-    const next = step.balmer && !reducedMotion ? window.setTimeout(() => setBalmer((b) => (b + 1) % BALMER_UPPER.length), 6500) : 0;
-    return () => {
-      window.clearTimeout(timer);
-      window.clearTimeout(next);
-    };
-  }, [step, balmer, reducedMotion]);
+    if (!step?.emit) emitted.current = null;
+    if (!step?.emit || readyKey !== wantedKey || emitted.current === stepKey) return;
+    const timer = window.setTimeout(() => {
+      emitted.current = stepKey;
+      viewerRef.current?.emit(true);
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [step, stepKey, readyKey, wantedKey]);
+  useEffect(() => {
+    if (!step?.balmer || reducedMotion || readyKey !== wantedKey) return;
+    const next = window.setTimeout(() => setBalmer((b) => (b + 1) % BALMER_UPPER.length), 7000);
+    return () => window.clearTimeout(next);
+  }, [step, readyKey, wantedKey, reducedMotion]);
 
   const goToStep = (next: number) => {
     setBalmer(0);
@@ -192,9 +203,10 @@ export function App() {
       "=": () => viewer.nudge(0, 0, 1),
       "-": () => viewer.nudge(0, 0, -1),
       "0": () => viewer.resetView(),
-      m: () => viewer.measure(),
     };
-    const action = handled[event.key];
+    // Same conditions as the Measure button.
+    if (done && story === null && !error && mode !== "molecule") handled.m = () => viewer.measure();
+    const action = handled[event.key.length === 1 ? event.key.toLowerCase() : event.key];
     if (action) {
       event.preventDefault();
       action();

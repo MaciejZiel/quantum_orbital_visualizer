@@ -78,20 +78,26 @@ export function EnergyCurve({ state, bond }: { state: AppState; bond: () => numb
     // biome-ignore lint: constant geometry
   }, []);
 
+  // Follow the protons on screen while they move, then stop.
+  // biome-ignore lint: sx and sy are fixed geometry
   useEffect(() => {
     let frame = 0;
-    const tick = () => {
+    let started = performance.now();
+    const tick = (now: number) => {
       const r = bond();
       if (dot.current && Number.isFinite(r)) {
         const clamped = Math.min(Math.max(r, BOND_RANGE[0]), BOND_RANGE[1]);
         dot.current.setAttribute("cx", sx(clamped).toFixed(1));
         dot.current.setAttribute("cy", sy(lcaoEnergy(clamped, state.bonding) * HARTREE_EV).toFixed(1));
       }
-      frame = requestAnimationFrame(tick);
+      const settled = !Number.isFinite(r) || Math.abs(r - state.bond) < 1e-3;
+      if (!settled) started = now;
+      // Keep going a little after settling, and give up if the viewer never reports a bond.
+      if (now - started < 300) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  });
+  }, [state.bond, state.bonding, bond]);
 
   const energy = lcaoEnergy(state.bond, state.bonding) * HARTREE_EV;
   const eq = LCAO_EQUILIBRIUM;
