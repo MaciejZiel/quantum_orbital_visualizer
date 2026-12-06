@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import replace
@@ -9,22 +10,27 @@ from PySide6.QtCore import QTimer, Signal
 from PySide6.QtGui import QImage, QPainter, QPaintEvent
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
-from .camera import OrbitCamera
+from .camera import FIELD_OF_VIEW, OrbitCamera
+from .exposure import peak_surface_density
 from .interaction import OrbitInteraction
 from .orbital_parameters import OrbitalParameters
 from .orbital_sampler import sample_orbital_cloud
-from .renderer_widget import OrbitalRendererWidget, brightness_gain
+from .renderer_widget import OrbitalRendererWidget
 
 # The NumPy rasteriser redraws every point on the CPU each frame; 12k points take about
 # 30 ms at the reduced resolution used while the view moves.
 SOFTWARE_POINT_LIMIT = 12_000
 _HEADLESS_PLATFORMS = {"offscreen", "minimal", "minimalegl", "linuxfb", "vnc"}
-_BACKGROUND = np.array([0.02, 0.008, 0.04], dtype=np.float32)
+_BACKGROUND = np.array([0.043, 0.047, 0.055], dtype=np.float32)
 _NUCLEUS_COLOR = np.array([1.0, 0.97, 0.95], dtype=np.float32)
 # 3x3 splat kernel: (dx, dy, weight) per neighbour pixel.
 _KERNEL_DX = np.array([0, -1, 1, 0, 0, -1, -1, 1, 1])
 _KERNEL_DY = np.array([0, 0, 0, -1, 1, -1, 1, -1, 1])
 _KERNEL_WEIGHT = np.array([0.72, 0.30, 0.30, 0.30, 0.30, 0.16, 0.16, 0.16, 0.16])
+# Accumulated light aimed for at the cloud's peak density, before the 1 - exp(-x) curve.
+SOFTWARE_EXPOSURE = 1.8
+# Cap per point, so a lone point in a sparse area cannot saturate its pixel.
+_MAX_POINT_ENERGY = 0.9
 
 
 def choose_backend(env: Mapping[str, str]) -> str:
@@ -45,8 +51,8 @@ class SoftwareOrbitalWidget(OrbitInteraction, QWidget):
         super().__init__(parent)
         self.setObjectName("viewportSoftware")
         self._init_interaction(camera, frame_interval_ms=33)
-        self._cloud = np.zeros((0, 7), dtype=np.float32)
-        self._gain = 1.0
+        self._cloud = np.zeros((0, 6), dtype=np.float32)
+        self._peak_density = 1.0
         self._glow = 0.72
         self._contrast = 0.58
         self._frame: QImage | None = None
@@ -54,7 +60,7 @@ class SoftwareOrbitalWidget(OrbitInteraction, QWidget):
 
     def set_cloud(self, cloud: np.ndarray) -> None:
         self._cloud = cloud[:SOFTWARE_POINT_LIMIT]
-        self._gain = brightness_gain(self._cloud, SOFTWARE_POINT_LIMIT)
+        self._peak_density = peak_surface_density(self._cloud)
         self._camera_moved()
 
     def point_count(self) -> int:
@@ -90,16 +96,20 @@ class SoftwareOrbitalWidget(OrbitInteraction, QWidget):
         accum = np.zeros((height, width, 3), dtype=np.float32)
 
         if len(self._cloud):
-            xy, visible, depth = self.camera.project(self._cloud[:, :3], width, height)
-            weights = self._cloud[:, 6]
-            energy = np.clip((weights / np.maximum(depth, 1e-3)) ** 1.08, 0.08, 2.7) * self._gain
-            self._splat(accum, xy[visible], self._cloud[visible, 3:6], energy[visible])
+            xy, visible, _ = self.camera.project(self._cloud[:, :3], width, height)
+            # Points per pixel at the peak is peak_density / pixels_per_unit^2; the kernel
+            # spreads each point's energy with a total weight of _KERNEL_WEIGHT.sum().
+            pixels_per_unit = height / 2.0 / math.tan(FIELD_OF_VIEW / 2.0) / self.camera.distance
+            energy = SOFTWARE_EXPOSURE * pixels_per_unit**2
+            energy /= self._peak_density * _KERNEL_WEIGHT.sum()
+            energy = np.full(int(visible.sum()), min(energy, _MAX_POINT_ENERGY))
+            self._splat(accum, xy[visible], self._cloud[visible, 3:6], energy)
 
         nucleus_xy, nucleus_visible, _ = self.camera.project(np.zeros((1, 3)), width, height)
         if nucleus_visible[0]:
             self._splat(accum, nucleus_xy, _NUCLEUS_COLOR[None, :], np.array([0.55]))
 
-        exposure = 0.6 + 0.6 * self._glow
+        exposure = 0.6 + 0.55 * self._glow
         light = 1.0 - np.exp(-accum * exposure)
         gamma = 1.2 - 0.42 * self._contrast  # same curve as the fragment shader
         return np.power(np.clip(_BACKGROUND + light, 0.0, 1.0), gamma).astype(np.float32)

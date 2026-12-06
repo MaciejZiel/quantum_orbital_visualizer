@@ -41,9 +41,9 @@ def test_m_larger_than_l_is_rejected_by_the_cloud_sampler() -> None:
         sample_orbital_cloud(OrbitalParameters(n=3, l=1, m=-2))
 
 
-def test_cloud_has_position_colour_and_weight_columns() -> None:
+def test_cloud_has_position_and_colour_columns() -> None:
     cloud = sample_orbital_cloud(OrbitalParameters(particle_count=5_000))
-    assert cloud.shape == (5_000, 7)
+    assert cloud.shape == (5_000, 6)
     assert cloud.dtype == np.float32
     assert np.all((cloud[:, 3:6] >= 0.0) & (cloud[:, 3:6] <= 1.0))
 
@@ -80,14 +80,12 @@ def _rank_correlation(a: np.ndarray, b: np.ndarray) -> float:
 
 
 @pytest.mark.parametrize(("m", "reference"), [(1, _d_xz_density), (-1, _d_yz_density)])
-def test_brightness_follows_density_for_positive_and_negative_m(m, reference) -> None:
+def test_lightness_follows_density_for_positive_and_negative_m(m, reference) -> None:
     parameters = OrbitalParameters(n=3, l=2, m=m, seed=3, particle_count=30_000)
     cloud = sample_orbital_cloud(parameters)
     positions = sample_positions(3, 2, m, count=30_000, seed=3)
-    weight = cloud[:, 6]
     luminance = cloud[:, 3:6] @ np.array([0.2126, 0.7152, 0.0722])
     density = reference(positions)
-    assert _rank_correlation(weight, density) > 0.8
     assert _rank_correlation(luminance, density) > 0.5
 
 
@@ -140,3 +138,29 @@ def test_mean_radius_uses_the_closed_form() -> None:
 )
 def test_orbital_label(n: int, l: int, m: int, label: str) -> None:
     assert orbital_label(n, l, m) == label
+
+
+def _is_warm(colors: np.ndarray) -> np.ndarray:
+    return colors[:, 0] > colors[:, 2]
+
+
+@pytest.mark.parametrize(
+    ("m", "sign_of_psi"), [(1, lambda x, y, z: x * z), (-1, lambda x, y, z: y * z)]
+)
+def test_hue_shows_the_sign_of_psi(m, sign_of_psi) -> None:
+    cloud = sample_orbital_cloud(OrbitalParameters(n=3, l=2, m=m, seed=4, particle_count=20_000))
+    x, y, z = cloud[:, :3].T
+    positive = sign_of_psi(x, y, z) > 0
+    warm = _is_warm(cloud[:, 3:6])
+    assert np.all(warm[positive])
+    assert not np.any(warm[~positive])
+
+
+def test_2s_changes_colour_across_its_radial_node() -> None:
+    # R_20 ~ (2 - r) exp(-r/2): positive inside r = 2 a0, negative outside.
+    cloud = sample_orbital_cloud(OrbitalParameters(n=2, l=0, m=0, seed=5, particle_count=20_000))
+    positions = sample_positions(2, 0, 0, count=20_000, seed=5)
+    r = np.linalg.norm(positions, axis=1)
+    warm = _is_warm(cloud[:, 3:6])
+    assert np.all(warm[r < 1.95])
+    assert not np.any(warm[r > 2.05])

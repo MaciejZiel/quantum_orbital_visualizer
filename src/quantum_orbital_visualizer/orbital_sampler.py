@@ -116,7 +116,7 @@ def display_scale(n: int, l: int, z: int = 1) -> float:
 
 
 def sample_orbital_cloud(parameters: OrbitalParameters) -> np.ndarray:
-    """Return an (N, 7) float32 array: scene position, RGB colour and point weight."""
+    """Return an (N, 6) float32 array: scene position and RGB colour."""
     n, l, m, z = parameters.n, parameters.l, parameters.m, parameters.z
     positions = sample_positions(n, l, m, parameters.particle_count, parameters.seed, z)
 
@@ -124,35 +124,30 @@ def sample_orbital_cloud(parameters: OrbitalParameters) -> np.ndarray:
     safe_r = np.maximum(r, 1e-12)
     cos_theta = positions[:, 2] / safe_r
     phi = np.arctan2(positions[:, 1], positions[:, 0])
-    density = (radial_wavefunction(n, l, r, z) * real_spherical_harmonic(l, m, cos_theta, phi)) ** 2
+    psi = radial_wavefunction(n, l, r, z) * real_spherical_harmonic(l, m, cos_theta, phi)
+    density = psi**2
     # Relative to the 90th percentile rather than the maximum: s states peak sharply at the
     # nucleus, and scaling by that peak would leave the outer shells almost black.
     reference = max(float(np.percentile(density, 90)), 1e-300)
-    density = np.sqrt(np.clip(density / reference, 0.0, 1.0))
+    lightness = np.sqrt(np.clip(density / reference, 0.0, 1.0))
 
-    colors = density_colors(density)
-    point_weight = 1.2 + density * 4.6
-
+    colors = phase_colors(psi >= 0.0, lightness)
     scene_positions = positions * display_scale(n, l, z)
-    return np.column_stack((scene_positions, colors, point_weight)).astype(np.float32)
+    return np.column_stack((scene_positions, colors)).astype(np.float32)
 
 
-# Violet -> magenta -> coral -> orange -> pale yellow; luminance rises at every stop.
-_RAMP_STOPS = np.array([0.0, 0.25, 0.5, 0.75, 1.0])
-_RAMP_COLORS = np.array(
-    [
-        [0.19, 0.06, 0.54],
-        [0.62, 0.16, 0.70],
-        [0.92, 0.30, 0.38],
-        [1.00, 0.58, 0.18],
-        [1.00, 0.93, 0.80],
-    ]
-)
+# Hue shows the sign of psi (orange-blue is safe for the common colour-vision deficiencies),
+# lightness shows |psi|^2. Each row goes from the sparse end to the dense end.
+POSITIVE_COLORS = np.array([[0.40, 0.16, 0.02], [1.00, 0.70, 0.32]])
+NEGATIVE_COLORS = np.array([[0.04, 0.16, 0.42], [0.42, 0.72, 1.00]])
 
 
-def density_colors(t: np.ndarray) -> np.ndarray:
-    """Map relative density in [0, 1] to RGB."""
-    return np.column_stack([np.interp(t, _RAMP_STOPS, _RAMP_COLORS[:, i]) for i in range(3)])
+def phase_colors(positive: np.ndarray, lightness: np.ndarray) -> np.ndarray:
+    """RGB per point: orange where psi > 0, blue where psi < 0, brighter where denser."""
+    t = lightness[:, None]
+    warm = POSITIVE_COLORS[0] + (POSITIVE_COLORS[1] - POSITIVE_COLORS[0]) * t
+    cool = NEGATIVE_COLORS[0] + (NEGATIVE_COLORS[1] - NEGATIVE_COLORS[0]) * t
+    return np.where(positive[:, None], warm, cool)
 
 
 def _inverse_cdf_table(grid: np.ndarray, pdf: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

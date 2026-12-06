@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import math
+
 import moderngl
 import numpy as np
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
-from .camera import OrbitCamera
+from .camera import FIELD_OF_VIEW, OrbitCamera
+from .exposure import peak_surface_density
 from .interaction import OrbitInteraction
 
 _VERTEX_SHADER = """
@@ -19,21 +22,19 @@ uniform float u_point_scale;
 
 in vec3 in_position;
 in vec3 in_color;
-in float in_weight;
 
 out vec3 v_color;
-out float v_weight;
 
 void main() {
     vec4 view_position = u_view * u_model * vec4(in_position, 1.0);
     gl_Position = u_projection * view_position;
-    float depth = max(0.6, -view_position.z);
-    gl_PointSize = max(1.2, in_weight * u_point_scale / depth);
+    gl_PointSize = max(1.0, u_point_scale / max(0.6, -view_position.z));
     v_color = in_color;
-    v_weight = in_weight;
 }
 """
 
+# Density shows up once, through how many points overlap. Every sprite has the same size
+# and alpha, and its colour is never scaled above 1, so a lone sprite cannot saturate.
 _FRAGMENT_SHADER = """
 #version 330
 
@@ -42,40 +43,37 @@ uniform float u_contrast;
 uniform float u_intensity;
 
 in vec3 v_color;
-in float v_weight;
 
 out vec4 fragColor;
 
 void main() {
     vec2 centered = gl_PointCoord - vec2(0.5);
-    float distance_to_center = dot(centered, centered);
-    float glow = smoothstep(0.32, 0.01, distance_to_center);
-    float alpha = pow(glow, mix(1.4, 0.75, u_glow_strength));
-    alpha *= min(1.0, 0.16 + v_weight * 0.08) * u_intensity;
-    vec3 color = v_color * (0.85 + glow * mix(0.35, 1.1, u_glow_strength));
+    float falloff = smoothstep(0.25, 0.0, dot(centered, centered));
+    float alpha = pow(falloff, mix(1.6, 0.8, u_glow_strength)) * u_intensity;
+    vec3 color = v_color * mix(0.6, 1.0, u_glow_strength);
     color = pow(color, vec3(mix(1.2, 0.78, u_contrast)));
     fragColor = vec4(color, alpha);
 }
 """
 
-# Sprite size in logical pixels at unit depth, before the per-point weight.
-POINT_SCALE = 6.0
-# Per-sprite alpha for REFERENCE_POINTS points spread over the 3d orbital at default size.
-INTENSITY = 0.025
-REFERENCE_POINTS = 120_000
-_REFERENCE_EXTENT = 1.0
+# Sprite diameter in logical pixels at unit depth.
+POINT_SCALE = 7.0
+# Summed alpha aimed for in the densest part of the cloud (1.0 = white at full colour).
+EXPOSURE = 1.3
+# Integral of the sprite falloff over its square at the default glow (pi * 0.25 * ~0.5).
+_SPRITE_COVERAGE = 0.4
 
 
-def brightness_gain(cloud: np.ndarray, reference_points: int) -> float:
-    """Factor that keeps additive brightness steady across point counts and orbital sizes.
+def sprite_intensity(peak_density: float, viewport_height: float) -> float:
+    """Per-sprite alpha that brings the summed alpha at the peak density to EXPOSURE.
 
-    Brightness per pixel grows with the number of points and falls with the area they cover.
+    A scene unit at depth d spans (height / 2) * f / d pixels and a sprite spans
+    POINT_SCALE / d, so depth cancels and so does the device pixel ratio.
     """
-    if len(cloud) == 0:
-        return 1.0
-    extent = float(np.percentile(np.linalg.norm(cloud[:, :3], axis=1), 99))
-    gain = (reference_points / len(cloud)) * (extent / _REFERENCE_EXTENT) ** 2
-    return float(np.clip(gain, 0.02, 50.0))
+    focal = 1.0 / math.tan(FIELD_OF_VIEW / 2.0)
+    pixels_per_unit_at_unit_depth = viewport_height / 2.0 * focal
+    sprite_area_in_units = (POINT_SCALE / pixels_per_unit_at_unit_depth) ** 2 * _SPRITE_COVERAGE
+    return float(min(1.0, EXPOSURE / (peak_density * sprite_area_in_units)))
 
 
 def configure_surface_format() -> None:
@@ -107,7 +105,7 @@ class OrbitalRendererWidget(OrbitInteraction, QOpenGLWidget):
         self._screen: moderngl.Framebuffer | None = None
         self._screen_id = -1
         self._cloud: np.ndarray | None = None
-        self._gain = 1.0
+        self._peak_density = 1.0
         self._is_ready = False
         self._failure_reason = ""
         self._glow = 0.72
@@ -121,7 +119,7 @@ class OrbitalRendererWidget(OrbitInteraction, QOpenGLWidget):
 
     def set_cloud(self, cloud: np.ndarray) -> None:
         self._cloud = cloud
-        self._gain = brightness_gain(cloud, REFERENCE_POINTS)
+        self._peak_density = peak_surface_density(cloud)
         if self._ctx is not None and self._program is not None:
             self.makeCurrent()
             try:
@@ -169,7 +167,7 @@ class OrbitalRendererWidget(OrbitInteraction, QOpenGLWidget):
         self._screen.use()
         ratio = self.devicePixelRatioF()
         self._ctx.viewport = (0, 0, round(self.width() * ratio), round(self.height() * ratio))
-        self._ctx.clear(0.02, 0.008, 0.04, 1.0)
+        self._ctx.clear(0.043, 0.047, 0.055, 1.0)
         if self._vao is None:
             return
 
@@ -182,7 +180,7 @@ class OrbitalRendererWidget(OrbitInteraction, QOpenGLWidget):
         program["u_glow_strength"].value = self._glow
         program["u_contrast"].value = self._contrast
         program["u_point_scale"].value = POINT_SCALE * ratio
-        program["u_intensity"].value = INTENSITY * self._gain
+        program["u_intensity"].value = sprite_intensity(self._peak_density, self.height())
         self._vao.render(mode=moderngl.POINTS)
 
     def _camera_moved(self) -> None:
@@ -192,7 +190,7 @@ class OrbitalRendererWidget(OrbitInteraction, QOpenGLWidget):
         self._release_buffers()
         self._vbo = self._ctx.buffer(np.ascontiguousarray(self._cloud, dtype="f4").tobytes())
         self._vao = self._ctx.vertex_array(
-            self._program, [(self._vbo, "3f 3f 1f", "in_position", "in_color", "in_weight")]
+            self._program, [(self._vbo, "3f 3f", "in_position", "in_color")]
         )
 
     def _release_buffers(self) -> None:

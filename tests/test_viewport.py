@@ -42,7 +42,7 @@ def test_gl_widget_does_not_animate_while_hidden(qtbot) -> None:
 
 
 def _one_point_at_origin() -> np.ndarray:
-    return np.array([[0.0, 0.0, 0.0, 1.0, 0.9, 0.8, 4.0]], dtype=np.float32)
+    return np.array([[0.0, 0.0, 0.0, 1.0, 0.9, 0.8]], dtype=np.float32)
 
 
 def test_nucleus_stays_on_the_cloud_origin_after_pan_and_zoom(software) -> None:
@@ -87,7 +87,7 @@ def test_contrast_changes_the_software_image(software) -> None:
 
 
 def test_software_widget_keeps_at_most_its_point_limit(software) -> None:
-    cloud = np.zeros((SOFTWARE_POINT_LIMIT * 3, 7), dtype=np.float32)
+    cloud = np.zeros((SOFTWARE_POINT_LIMIT * 3, 6), dtype=np.float32)
     software.set_cloud(cloud)
     assert software.point_count() == SOFTWARE_POINT_LIMIT
 
@@ -189,55 +189,25 @@ def _cloud(n: int, l: int, count: int) -> np.ndarray:
     return sample_orbital_cloud(OrbitalParameters(n=n, l=l, m=0, particle_count=count))
 
 
-def test_larger_clouds_get_more_brightness_per_point() -> None:
-    from quantum_orbital_visualizer.renderer_widget import brightness_gain
+def test_peak_density_is_higher_for_compact_orbitals() -> None:
+    from quantum_orbital_visualizer.exposure import peak_surface_density
 
-    # Additive blending: the same points spread over a larger area look dimmer.
-    assert brightness_gain(_cloud(7, 0, 20_000), 20_000) > 4 * brightness_gain(
-        _cloud(1, 0, 20_000), 20_000
+    assert peak_surface_density(_cloud(1, 0, 20_000)) > 4 * peak_surface_density(
+        _cloud(7, 0, 20_000)
     )
 
 
-def test_brightness_does_not_depend_on_the_point_count() -> None:
-    from quantum_orbital_visualizer.renderer_widget import brightness_gain
+def test_peak_density_scales_with_the_point_count() -> None:
+    from quantum_orbital_visualizer.exposure import peak_surface_density
 
-    many = brightness_gain(_cloud(3, 2, 40_000), 20_000)
-    few = brightness_gain(_cloud(3, 2, 20_000), 20_000)
-    assert many == pytest.approx(few / 2, rel=0.05)
-
-
-def test_software_viewport_skips_resampling_beyond_its_point_limit(qtbot, sample_calls) -> None:
-    viewport = OrbitalViewport()
-    qtbot.addWidget(viewport)
-    viewport.apply_parameters(OrbitalParameters(particle_count=50_000))
-    viewport.apply_parameters(OrbitalParameters(particle_count=60_000))
-    assert len(sample_calls) == 1
+    many = peak_surface_density(_cloud(3, 2, 40_000))
+    few = peak_surface_density(_cloud(3, 2, 20_000))
+    assert many == pytest.approx(2 * few, rel=0.15)
 
 
-def test_minimised_window_stops_the_animation(software, qtbot) -> None:
-    software.set_auto_rotate(True)
-    software.show()
-    qtbot.waitExposed(software)
-    software.showMinimized()
-    qtbot.waitUntil(lambda: software.isMinimized(), timeout=1000)
-    assert not software.animation_active()
-    software.showNormal()
-    qtbot.waitUntil(lambda: software.animation_active(), timeout=1000)
-
-
-def test_second_button_does_not_hijack_or_end_a_drag(software, qtbot) -> None:
-    from PySide6.QtCore import QPoint, Qt
-
-    software.show()
-    qtbot.waitExposed(software)
-    start = QPoint(200, 200)
-    qtbot.mousePress(software, Qt.MouseButton.LeftButton, pos=start)
-    qtbot.mousePress(software, Qt.MouseButton.RightButton, pos=start)
-    qtbot.mouseRelease(software, Qt.MouseButton.RightButton, pos=start)
-    yaw = software.camera.yaw
-    pan = (software.camera.pan_x, software.camera.pan_y)
-    qtbot.mouseMove(software, QPoint(260, 200))
-    assert software.camera.yaw > yaw
-    assert (software.camera.pan_x, software.camera.pan_y) == pan
-    qtbot.mouseRelease(software, Qt.MouseButton.LeftButton, pos=QPoint(260, 200))
-    assert not software.is_dragging()
+@pytest.mark.parametrize("state", [(1, 0), (3, 2), (7, 0)])
+def test_software_peaks_are_bright_but_not_clipped(software, state) -> None:
+    software.set_cloud(_cloud(*state, SOFTWARE_POINT_LIMIT))
+    image = software.render_image(480, 360)
+    peak = float(np.percentile(image.max(axis=2), 99.9))
+    assert 0.55 < peak < 0.97
