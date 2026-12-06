@@ -24,11 +24,16 @@ in vec3 in_position;
 in vec3 in_color;
 
 out vec3 v_color;
+out float v_energy;
 
 void main() {
     vec4 view_position = u_view * u_model * vec4(in_position, 1.0);
     gl_Position = u_projection * view_position;
-    gl_PointSize = max(1.0, u_point_scale / max(0.6, -view_position.z));
+    float size = u_point_scale / max(0.6, -view_position.z);
+    gl_PointSize = max(1.0, size);
+    // A sprite clamped up to 1 px covers more area than sprite_intensity assumes; dim it
+    // so its total light stays the same.
+    v_energy = min(1.0, size * size);
     v_color = in_color;
 }
 """
@@ -43,13 +48,14 @@ uniform float u_contrast;
 uniform float u_intensity;
 
 in vec3 v_color;
+in float v_energy;
 
 out vec4 fragColor;
 
 void main() {
     vec2 centered = gl_PointCoord - vec2(0.5);
     float falloff = smoothstep(0.25, 0.0, dot(centered, centered));
-    float alpha = pow(falloff, mix(1.6, 0.8, u_glow_strength)) * u_intensity;
+    float alpha = pow(falloff, mix(1.6, 0.8, u_glow_strength)) * u_intensity * v_energy;
     vec3 color = v_color * mix(0.6, 1.0, u_glow_strength);
     color = pow(color, vec3(mix(1.2, 0.78, u_contrast)));
     fragColor = vec4(color, alpha);
