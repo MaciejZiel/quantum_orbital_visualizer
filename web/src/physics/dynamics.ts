@@ -135,3 +135,21 @@ export function dipoleMoment(a: QuantumState, b: QuantumState, z: number): [numb
   }
   return [radial * sums[0], radial * sums[1], radial * sums[2]];
 }
+
+export const SPEED_OF_LIGHT_AU = 137.035999177;
+const AU_TIME_S = 2.4188843265857e-17;
+
+/**
+ * Lifetime of `upper` for spontaneous emission into `lower` alone (one channel), from the
+ * Einstein coefficient A = 4 w^3 |<lower| r |upper>|^2 / (3 c^3) in atomic units. Infinite
+ * when the channel is dipole-forbidden or `upper` is not above `lower`.
+ */
+export function emissionLifetimeNs(upper: QuantumState, lower: QuantumState, z: number): number {
+  const omega = energyHartree(upper.n, z) - energyHartree(lower.n, z);
+  if (omega <= 0) return Infinity;
+  const d = dipoleMoment(upper, lower, z);
+  const squared = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+  if (squared < 1e-12) return Infinity;
+  const rate = (4 * omega ** 3 * squared) / (3 * SPEED_OF_LIGHT_AU ** 3);
+  return (AU_TIME_S / rate) * 1e9;
+}

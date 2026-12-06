@@ -3,6 +3,7 @@ import golden from "./fixtures/golden.json";
 import {
   beatPeriodFs,
   dipoleMoment,
+  emissionLifetimeNs,
   energyHartree,
   seriesName,
   transitionWavelengthNm,
@@ -77,5 +78,22 @@ describe("dipole matrix elements match the Python quadrature", () => {
   it("gives the closed form <1s| z |2p_z> = 128 sqrt(2) / 243 a0", () => {
     const [, , zComponent] = dipoleMoment({ n: 1, l: 0, m: 0 }, { n: 2, l: 1, m: 0 }, 1);
     expect(zComponent).toBeCloseTo((128 * Math.SQRT2) / 243, 6);
+  });
+});
+
+describe("spontaneous emission", () => {
+  it("gives the 2p -> 1s lifetime of 1.60 ns from A = 4 w^3 |d|^2 / 3 c^3", () => {
+    expect(emissionLifetimeNs({ n: 2, l: 1, m: 0 }, { n: 1, l: 0, m: 0 }, 1)).toBeCloseTo(1.595, 2);
+  });
+
+  it("is infinite for a forbidden channel or equal energies", () => {
+    expect(emissionLifetimeNs({ n: 2, l: 0, m: 0 }, { n: 1, l: 0, m: 0 }, 1)).toBe(Infinity);
+    expect(emissionLifetimeNs({ n: 2, l: 1, m: 0 }, { n: 2, l: 0, m: 0 }, 1)).toBe(Infinity);
+  });
+
+  it("scales as Z^-4 for one-electron ions", () => {
+    const h = emissionLifetimeNs({ n: 2, l: 1, m: 0 }, { n: 1, l: 0, m: 0 }, 1);
+    const he = emissionLifetimeNs({ n: 2, l: 1, m: 0 }, { n: 1, l: 0, m: 0 }, 2);
+    expect(h / he).toBeCloseTo(16, 3);
   });
 });

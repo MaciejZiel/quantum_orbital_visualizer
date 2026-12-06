@@ -169,6 +169,24 @@ describe("superpositions", () => {
     expect(moments(Math.PI).meanZ).toBeCloseTo((-128 * Math.SQRT2) / 243, 1);
   });
 
+  it("shows any amplitudes from one 50/50 sample: <r> = a^2 <r>_1s + b^2 <r>_2p", () => {
+    const spec = superposition(s1, p0, 0.5, 1);
+    const { points, scale } = sampleCloud(spec, randomUniforms(31, 0, count));
+    const keep = randomUniforms(77, 0, count).r;
+    const shown: [number, number] = [Math.sqrt(0.9), Math.sqrt(0.1)];
+    let kept = 0;
+    let rSum = 0;
+    for (let i = 0; i < count; i++) {
+      const w = acceptance(points[i * 5 + 3], points[i * 5 + 4], shown, 1.3, spec.amplitudes);
+      expect(w).toBeLessThanOrEqual(1 + 1e-12);
+      if (keep[i] >= w) continue;
+      kept++;
+      rSum += Math.hypot(points[i * 5], points[i * 5 + 1], points[i * 5 + 2]) / scale;
+    }
+    expect(kept / count).toBeCloseTo(1 / (2 * 1.8), 2);
+    expect(rSum / kept).toBeCloseTo(0.9 * 1.5 + 0.1 * 5, 1);
+  });
+
   it("rejects equal states and invalid weights", () => {
     expect(() => superposition(s1, s1, 0.5, 1)).toThrow(RangeError);
     expect(() => superposition(s1, p0, 1.5, 1)).toThrow(RangeError);

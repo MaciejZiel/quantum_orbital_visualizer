@@ -253,12 +253,27 @@ function combine(psi1: number, psi2: number, amplitudes: readonly number[], phas
   return [a * psi1 + b * psi2 * Math.cos(phase), -b * psi2 * Math.sin(phase)];
 }
 
-/** Probability of keeping a point at relative phase dE t; 1 for a single state. */
-export function acceptance(psi1: number, psi2: number, amplitudes: readonly number[], phase: number): number {
-  const [a, b] = amplitudes;
-  const [re, im] = combine(psi1, psi2, amplitudes, phase);
-  const proposal = (a > 0 && b > 0 ? 2 : 1) * (a * a * psi1 * psi1 + b * b * psi2 * psi2);
-  return proposal > 0 ? (re * re + im * im) / proposal : 0;
+/**
+ * Probability of keeping a point at relative phase dE t, for amplitudes `shown` on a cloud
+ * sampled with amplitudes `sampled` (default: the same). With sampling weights p = sampled^2,
+ * |psi(t)|^2 <= 2 (a^2 psi_1^2 + b^2 psi_2^2) <= 2 max(a^2 / p_1, b^2 / p_2) (p_1 psi_1^2 +
+ * p_2 psi_2^2), so the ratio below never exceeds 1 and the kept points sample |psi(t)|^2
+ * exactly. That lets the amplitudes change every frame without resampling.
+ */
+export function acceptance(
+  psi1: number,
+  psi2: number,
+  shown: readonly number[],
+  phase: number,
+  sampled: readonly number[] = shown,
+): number {
+  const p1 = sampled[0] * sampled[0];
+  const p2 = sampled[1] * sampled[1];
+  if (p2 === 0) return 1;
+  const [re, im] = combine(psi1, psi2, shown, phase);
+  const bound = 2 * Math.max(p1 > 0 ? (shown[0] * shown[0]) / p1 : 0, (shown[1] * shown[1]) / p2);
+  const mixture = p1 * psi1 * psi1 + p2 * psi2 * psi2;
+  return mixture > 0 ? (re * re + im * im) / (bound * mixture) : 0;
 }
 
 // OKLab (Ottosson), for turning the hue without changing lightness.
