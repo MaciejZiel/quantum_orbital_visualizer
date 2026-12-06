@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -14,6 +14,8 @@ FIELD_OF_VIEW = math.radians(50.0)
 NEAR_PLANE = 0.1
 FAR_PLANE = 40.0
 MIN_ZOOM, MAX_ZOOM = 0.2, 2.0
+# At this zoom the largest orbital in the UI (7s) still fits the view vertically.
+START_ZOOM = 1.25
 
 # Sampler coordinates are physics axes (z = quantisation axis). Draw z up and y into the screen.
 _PHYSICS_TO_SCENE = np.array(
@@ -55,7 +57,7 @@ class OrbitCamera:
     pitch: float = START_PITCH
     pan_x: float = 0.0
     pan_y: float = 0.0
-    zoom: float = field(default=1.0)
+    zoom: float = START_ZOOM
 
     @property
     def distance(self) -> float:
@@ -78,7 +80,7 @@ class OrbitCamera:
     def reset(self) -> None:
         self.yaw, self.pitch = START_YAW, START_PITCH
         self.pan_x = self.pan_y = 0.0
-        self.zoom = 1.0
+        self.zoom = START_ZOOM
 
     def model_matrix(self) -> np.ndarray:
         return (

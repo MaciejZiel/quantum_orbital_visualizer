@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .camera import START_ZOOM
 from .orbital_parameters import PRESET_STATES, OrbitalParameters
 from .orbital_sampler import mean_radius, orbital_label
 
@@ -40,7 +41,7 @@ class OrbitalControlPanel(QWidget):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 18)
-        root.setSpacing(12)
+        root.setSpacing(8)
 
         title = QLabel("Hydrogen orbitals")
         title.setObjectName("panelTitle")
@@ -66,7 +67,7 @@ class OrbitalControlPanel(QWidget):
     def _build_quantum_group(self) -> QGroupBox:
         group = QGroupBox("Quantum state")
         layout = QFormLayout(group)
-        layout.setSpacing(8)
+        layout.setSpacing(6)
 
         self.preset_combo = QComboBox()
         self.preset_combo.setPlaceholderText("Custom")
@@ -110,7 +111,7 @@ class OrbitalControlPanel(QWidget):
         layout.addWidget(rotation_row)
 
         zoom_row, self.zoom_slider, self.zoom_value = self._build_slider(
-            "Zoom", 20, 200, 145, "1.45x"
+            "Zoom", 20, 200, round(START_ZOOM * 100), f"{START_ZOOM:.2f}x"
         )
         self.zoom_slider.valueChanged.connect(
             lambda value: self.zoom_value.setText(f"{value / 100:.2f}x")

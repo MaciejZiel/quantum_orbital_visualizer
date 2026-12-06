@@ -105,7 +105,7 @@ def display_scale(n: int, l: int, z: int = 1) -> float:
     The 99.6% radius goes from 4.8 a0 (1s) to 124 a0 (7s), too wide a range for one scale
     and a fixed camera. Each orbital is scaled uniformly, so its shape is kept, and its
     drawn size grows with the cube root of its real size: 7s is drawn 3x wider than 1s
-    instead of 26x. 3d is drawn with radius 1, and 7s still fits the default view.
+    instead of 26x. 3d is drawn with radius 1 and 7s with radius 1.73.
     """
     relative = _radial_extent(n, l, z) / _radial_extent(3, 2, 1)
     return relative ** (1.0 / 3.0) / _radial_extent(n, l, z)

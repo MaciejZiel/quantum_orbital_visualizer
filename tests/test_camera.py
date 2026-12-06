@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from quantum_orbital_visualizer.camera import OrbitCamera
+from quantum_orbital_visualizer.camera import START_ZOOM, OrbitCamera
 
 
 def test_origin_projects_to_the_centre_without_pan() -> None:
@@ -63,8 +63,10 @@ def test_reset_restores_the_start_view() -> None:
     camera.orbit_by(50, 20)
     camera.pan_by(10, 10)
     camera.reset()
+    camera.set_zoom(0.5)
+    camera.reset()
     assert (camera.yaw, camera.pitch, camera.pan_x, camera.pan_y) == start
-    assert camera.zoom == 1.0
+    assert camera.zoom == START_ZOOM
 
 
 def test_matrices_are_float32_and_4x4() -> None:
@@ -73,3 +75,13 @@ def test_matrices_are_float32_and_4x4() -> None:
         assert matrix.shape == (4, 4)
         assert matrix.dtype == np.float32
     assert math.isfinite(float(camera.projection_matrix(0, 0)[0, 0]))
+
+
+def test_largest_orbital_fits_the_starting_view() -> None:
+    from quantum_orbital_visualizer.orbital_sampler import _radial_extent, display_scale
+
+    radius = _radial_extent(7, 0, 1) * display_scale(7, 0, 1)
+    camera = OrbitCamera(yaw=0.0, pitch=0.0)
+    edge = np.array([[0.0, 0.0, radius], [0.0, 0.0, -radius]])
+    xy, _, _ = camera.project(edge, 800, 600)
+    assert np.all((xy[:, 1] >= 0) & (xy[:, 1] <= 600))
