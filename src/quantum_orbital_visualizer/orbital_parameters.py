@@ -2,12 +2,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-PRESET_STATES: dict[str, tuple[int, int, int]] = {
-    "Hydrogen 1s": (1, 0, 0),
-    "Hydrogen 2p": (2, 1, 0),
-    "Hydrogen 3d": (3, 2, 1),
-    "Hydrogen 4f": (4, 3, 0),
-}
+# (n, l, m) states offered in the preset list, labelled with orbital_label().
+PRESET_STATES: tuple[tuple[int, int, int], ...] = (
+    (1, 0, 0),
+    (2, 0, 0),
+    (2, 1, 0),
+    (3, 1, 0),
+    (3, 2, 0),
+    (3, 2, 1),
+    (3, 2, -2),
+    (4, 3, 0),
+    (5, 2, 0),
+)
 
 
 @dataclass(frozen=True, slots=True)

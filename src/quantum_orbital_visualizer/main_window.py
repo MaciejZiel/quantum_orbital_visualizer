@@ -57,20 +57,21 @@ QMainWindow {
     background: #040208;
 }
 QWidget#controlPanel {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #13071f, stop:1 #09040f);
+    background: #0d0614;
     border-right: 1px solid #241130;
 }
 QLabel#panelTitle {
     color: #faf5ff;
-    font-size: 26px;
+    font-size: 22px;
     font-weight: 700;
-    letter-spacing: 0.5px;
 }
-QLabel#panelSubtitle {
-    color: #b89dd4;
-    font-size: 13px;
-    line-height: 1.5;
+QLabel#stateSummary {
+    color: #e9d9ff;
+    font-size: 15px;
+}
+QLabel#rendererLabel {
+    color: #a993c4;
+    font-size: 12px;
 }
 QGroupBox {
     color: #f2e4ff;
