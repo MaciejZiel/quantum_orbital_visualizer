@@ -22,7 +22,7 @@ export interface InsetElements {
 const glyphCache = new Map<string, { uniforms: StateUniforms; maxY: number }>();
 
 function glyphData(state: QuantumState, z: number) {
-  const key = `${state.n},${state.l},${state.m}`;
+  const key = `${state.n},${state.l},${state.m},${z}`;
   let data = glyphCache.get(key);
   if (!data) {
     let maxY = 0;
@@ -64,6 +64,8 @@ export interface SamplingStatus {
   total: number;
   milliseconds: number | null;
   workers: number;
+  /** Set when the job failed; the scene can be asked for again. */
+  error?: string;
 }
 
 export interface ViewerStatus {
@@ -300,8 +302,11 @@ export class Viewer {
       onBatch: (result, _info, filled) => this.receive(cloud, result, filled),
       onDone: (_info, milliseconds) => this.finish(cloud, milliseconds),
       onError: (message) => {
+        if (this.disposed || cloud !== this.incoming) return;
         console.error(message);
-        this.sampling = null;
+        if (cloud !== this.current) this.renderer.deleteBuffer(cloud.buffer);
+        this.incoming = null;
+        if (this.sampling) this.sampling = { ...this.sampling, error: message };
         this.emitStatus(true);
       },
     });
@@ -341,7 +346,8 @@ export class Viewer {
         this.previous = null;
         this.transition = null;
       } else {
-        const kind = this.previous.capacity === cloud.capacity ? "morph" : "fade";
+        // A morph pairs point i of both clouds, so the old one must hold every point.
+        const kind = this.previous.capacity === cloud.capacity && this.previous.filled >= cloud.capacity ? "morph" : "fade";
         this.transition = { kind, started: performance.now() };
       }
     } else {
@@ -411,6 +417,7 @@ export class Viewer {
     } else {
       this.lastFrame = 0;
       this.frameTimes = [];
+      this.emitStatus(true);
     }
   }
 
@@ -501,7 +508,13 @@ export class Viewer {
         const t = Math.min((now - this.transition.started) / FADE_MS, 1);
         const previousScale = pointScaleFor(previous.capacity);
         const fadedPrevious = this.look(previous, previous.filled, previousScale);
-        draws.push({ buffer: previous.buffer, count: previous.filled, look: { ...fadedPrevious, gain: fadedPrevious.gain * (1 - t) }, morph: 1 });
+        draws.push({
+          buffer: previous.buffer,
+          count: previous.filled,
+          look: { ...fadedPrevious, gain: fadedPrevious.gain * (1 - t) },
+          morph: 1,
+          pointScale: previousScale * this.dpr,
+        });
         draws.push({ buffer: current.buffer, count: current.filled, look: { ...lookCurrent, gain: lookCurrent.gain * t }, morph: 1 });
       }
     } else {
@@ -615,7 +628,9 @@ export class Viewer {
     const cloud = this.current;
     const focal = 1 / Math.tan(FIELD_OF_VIEW / 2);
     const pixelsPerUnit = ((this.cssHeight / 2) * focal) / this.camera.distance;
-    const shown = this.incoming && !this.current ? this.incoming : cloud;
+    // Only the cloud of the current scene, so Fig. 2 never pairs old bars with a new curve.
+    const wanted = this.scene ? sceneKey(this.scene) : null;
+    const shown = [this.incoming, cloud].find((c) => c !== null && c.key === wanted) ?? null;
     this.onStatus({
       sampling: this.sampling,
       fps,

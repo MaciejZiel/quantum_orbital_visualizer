@@ -36,6 +36,8 @@ export interface CloudDraw {
   previous?: { buffer: WebGLBuffer; look: CloudLook };
   /** 0 = previous, 1 = current. */
   morph: number;
+  /** Sprite diameter for this draw, if it differs from the frame's (a cloud fading out). */
+  pointScale?: number;
 }
 
 export interface Frame {
@@ -236,6 +238,7 @@ export class OrbitalRenderer {
     gl.uniform1f(u.uSlab, frame.slab);
     gl.bindVertexArray(this.vao);
     for (const draw of frame.draws) {
+      gl.uniform1f(u.uPointScale, draw.pointScale ?? frame.pointScale);
       if (draw.count <= 0) continue;
       const previous = draw.previous ?? { buffer: draw.buffer, look: draw.look };
       const looks = [previous.look, draw.look];
