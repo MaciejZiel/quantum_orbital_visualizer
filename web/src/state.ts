@@ -3,7 +3,7 @@
 import { type QuantumState, UI_MAX_N, UI_MAX_Z } from "./physics/orbital";
 import type { CutMode } from "./render/viewer";
 
-export type Mode = "orbital" | "superposition";
+export type Mode = "orbital" | "superposition" | "molecule";
 
 export interface AppState {
   mode: Mode;
@@ -15,7 +15,12 @@ export interface AppState {
   seed: number;
   points: number;
   cut: CutMode;
+  /** H2+: proton distance in a0, and +1 for the bonding sigma, -1 for the antibonding sigma*. */
+  bond: number;
+  bonding: 1 | -1;
 }
+
+export const BOND_RANGE = [0.8, 8] as const;
 
 export const POINT_OPTIONS = [500_000, 1_000_000, 2_000_000, 4_000_000] as const;
 const CUTS: readonly CutMode[] = ["off", "facing", "xy", "xz", "yz"];
@@ -33,6 +38,8 @@ export const DEFAULT_STATE: AppState = {
   seed: 7,
   points: 2_000_000,
   cut: "off",
+  bond: 2.5,
+  bonding: 1,
 };
 
 const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
@@ -98,6 +105,18 @@ export function parseHash(hash: string): AppState {
     );
   }
 
+  // h2=2.5 (bonding) or h2=2.5,- (antibonding).
+  const h2 = params.get("h2");
+  if (h2 && !pairText) {
+    const [r, sign] = h2.split(",");
+    const bond = Number(r);
+    if (r.trim() && Number.isFinite(bond)) {
+      state.mode = "molecule";
+      state.bond = Number(clamp(bond, BOND_RANGE[0], BOND_RANGE[1]).toFixed(2));
+      state.bonding = sign === "-" ? -1 : 1;
+    }
+  }
+
   const cut = params.get("cut") as CutMode | null;
   if (cut && CUTS.includes(cut)) state.cut = cut;
   return state;
@@ -109,6 +128,8 @@ export function serializeHash(state: AppState): string {
   if (state.mode === "superposition") {
     parts.push(`p=${triple(state.pair[0])}+${triple(state.pair[1])}`);
     if (state.weight !== DEFAULT_STATE.weight) parts.push(`w=${Number(state.weight.toFixed(3))}`);
+  } else if (state.mode === "molecule") {
+    parts.push(`h2=${Number(state.bond.toFixed(2))}${state.bonding === -1 ? ",-" : ""}`);
   } else if (!sameState(state.orbital, DEFAULT_STATE.orbital)) {
     parts.push(`o=${triple(state.orbital)}`);
   }

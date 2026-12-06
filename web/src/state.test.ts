@@ -48,4 +48,14 @@ describe("URL hash state", () => {
     expect(parseHash("pts=300000").points).toBe(500_000);
     expect(parseHash("pts=9000000").points).toBe(4_000_000);
   });
+
+  it("round-trips the H2+ view, and clamps the bond length", () => {
+    const state: AppState = { ...DEFAULT_STATE, mode: "molecule", bond: 3.2, bonding: -1 };
+    expect(serializeHash(state)).toBe("h2=3.2,-");
+    expect(parseHash("#h2=3.2,-")).toEqual(state);
+    expect(parseHash("h2=2.5")).toEqual({ ...DEFAULT_STATE, mode: "molecule" });
+    expect(parseHash("h2=50").bond).toBe(8);
+    expect(parseHash("h2=").mode).toBe("orbital");
+    expect(parseHash("h2=x").mode).toBe("orbital");
+  });
 });
