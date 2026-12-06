@@ -4,12 +4,12 @@
 
 import { energyGap } from "../physics/dynamics";
 import { type QuantumState, radialExtent, realSphericalHarmonic, wavefunctionFactors } from "../physics/orbital";
-import type { CloudSpec } from "../physics/sampler";
+import { acceptance, type CloudSpec } from "../physics/sampler";
 import { SamplerPool } from "../sampling/pool";
 import type { BatchResult } from "../sampling/protocol";
-import { FIELD_OF_VIEW, OrbitCamera, START_PITCH, START_YAW, START_ZOOM } from "./camera";
+import { focalLength, OrbitCamera, START_PITCH, START_YAW, START_ZOOM } from "./camera";
 import { type Inset, InsetRenderer, type Rect, type StateUniforms } from "./insets";
-import { type CloudLook, OrbitalRenderer, RendererUnavailable } from "./renderer";
+import { type CloudDraw, type CloudLook, OrbitalRenderer, RendererUnavailable } from "./renderer";
 
 export interface InsetElements {
   /** One glyph per state of the current cloud, in order. */
@@ -56,6 +56,17 @@ export interface Scene {
   autoRotate: boolean;
   reducedMotion: boolean;
   exposure: number;
+  /** Story mode: show only this many points, growing from the count shown before. */
+  reveal: number | null;
+}
+
+export interface Measurement {
+  /** Where the canvas shows the sampled point, in CSS pixels from its top left. */
+  x: number;
+  y: number;
+  /** Distance from the nucleus in a0. */
+  rA0: number;
+  phase: "collapse" | "hold" | "spread";
 }
 
 export interface SamplingStatus {
@@ -84,6 +95,7 @@ export interface ViewerStatus {
   /** Shown weight of the first state; differs from the scene's while a photon is emitted. */
   weight: number;
   emitting: boolean;
+  measurement: Measurement | null;
 }
 
 interface Cloud {
@@ -101,6 +113,8 @@ interface Cloud {
   histogram: Float64Array;
   histogramMax: number;
   done: boolean;
+  /** A copy of the first points, to draw a measurement from. */
+  sample: Float32Array | null;
 }
 
 // Sprite size in CSS pixels at unit depth, for 120k points (the desktop app's default).
@@ -115,7 +129,20 @@ const HISTOGRAM_BINS = 120;
 const BEAT_SECONDS = 5;
 const MORPH_MS = 900;
 const FADE_MS = 450;
-const AUTO_ROTATE_SPEED = (34 * 1.25 * Math.PI) / 180;
+// Idle orbit: starts after a few seconds without input and eases in, slow enough to read.
+const IDLE_ROTATE_SPEED = (9 * Math.PI) / 180;
+const IDLE_AFTER_MS = 2500;
+const IDLE_RAMP_MS = 2500;
+// First load: the camera flies in from far off while the cloud condenses out of dust.
+const INTRO_CAMERA_MS = 2800;
+const INTRO_CONDENSE_MS = 2400;
+// Measurement: the cloud falls into one sampled point, holds, then spreads out again.
+const COLLAPSE_MS = 380;
+const HOLD_MS = 1400;
+const SPREAD_MS = 1100;
+const MEASURE_SAMPLE = 4096;
+// Story mode: sprites stay readable when only a few points are shown.
+const REVEAL_MAX_SPRITE = 15;
 // Decay time of an emission on screen, and when to call it done (e^-5 = 0.7% left).
 const EMISSION_TAU_SECONDS = 2.2;
 const EMISSION_SECONDS = EMISSION_TAU_SECONDS * 5;
@@ -132,6 +159,11 @@ function pointScaleFor(count: number): number {
 // heavy damping. Starts with non-zero velocity so the move reads as a response to the click.
 const easeOutExpo = (t: number) => (t >= 1 ? 1 : 1 - 2 ** (-10 * t));
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+const easeOutCubic = (t: number) => 1 - (1 - Math.min(t, 1)) ** 3;
+const smoothstep = (t: number) => {
+  const x = Math.min(Math.max(t, 0), 1);
+  return x * x * (3 - 2 * x);
+};
 
 export class Viewer {
   readonly camera = new OrbitCamera();
@@ -159,7 +191,13 @@ export class Viewer {
   private dpr = 1;
   private velocity = { yaw: 0, pitch: 0 };
   private dragging = false;
-  private cameraTween: { from: number[]; started: number } | null = null;
+  private cameraTween: { from: number[]; started: number; ms: number; ease: (t: number) => number } | null = null;
+  /** Start of the condense, once the first points are in; null when done or skipped. */
+  private intro: { started: number | null } | null = null;
+  private introPending = true;
+  private lastInput = 0;
+  private reveal: { from: number; to: number; started: number; ms: number } | null = null;
+  private measurement: { at: [number, number, number]; rA0: number; started: number; reduced: boolean } | null = null;
   private disposed = false;
   private readonly resizeObserver: ResizeObserver;
   private insets: InsetElements = { glyphs: [], slice: null, layer: null };
@@ -230,7 +268,65 @@ export class Viewer {
       this.weight = scene.weight;
     }
     if (before && before.reducedMotion !== scene.reducedMotion && scene.reducedMotion) this.velocity = { yaw: 0, pitch: 0 };
+    if (scene.reveal !== (before?.reveal ?? null)) this.setReveal(scene, before);
     this.requestFrame();
+  }
+
+  private setReveal(scene: Scene, before: Scene | null): void {
+    const now = performance.now();
+    if (scene.reveal === null) {
+      this.reveal = null;
+      return;
+    }
+    const from = before?.reveal === null || !before ? scene.reveal : this.shownCount(now);
+    const to = scene.reveal;
+    // Longer for bigger jumps, measured in doublings.
+    const ms = scene.reducedMotion ? 0 : Math.min(4500, Math.max(1200, 520 * Math.abs(Math.log2(Math.max(to, 1) / Math.max(from, 1)))));
+    this.reveal = { from: Math.max(from, 1), to: Math.max(to, 1), started: now, ms };
+  }
+
+  /** Points drawn now in story mode (continuous; drawn as its floor). */
+  private shownCount(now: number): number {
+    const r = this.reveal;
+    if (!r) return Infinity;
+    const t = r.ms > 0 ? easeInOut(Math.min((now - r.started) / r.ms, 1)) : 1;
+    return Math.exp(Math.log(r.from) + (Math.log(r.to) - Math.log(r.from)) * t);
+  }
+
+  /**
+   * Draw one position from |psi|^2 (a point of the sampled cloud, kept with the same
+   * acceptance test the shader uses for a superposition) and play the collapse.
+   */
+  measure(): boolean {
+    const cloud = this.current;
+    const scene = this.scene;
+    if (!cloud?.sample || !scene || this.transition) return false;
+    const look = this.look(cloud, cloud.filled, pointScaleFor(cloud.capacity));
+    const count = cloud.sample.length / 5;
+    for (let tries = 0; tries < 500; tries++) {
+      const i = Math.floor(Math.random() * count) * 5;
+      const s = cloud.sample;
+      if (look.sampled[1] > 0 && Math.random() >= acceptance(s[i + 3], s[i + 4], look.amplitudes, this.phase, look.sampled)) continue;
+      const at: [number, number, number] = [s[i], s[i + 1], s[i + 2]];
+      this.measurement = { at, rA0: Math.hypot(...at) / cloud.scale, started: performance.now(), reduced: scene.reducedMotion };
+      this.velocity = { yaw: 0, pitch: 0 };
+      this.emitStatus(true);
+      this.requestFrame();
+      return true;
+    }
+    return false;
+  }
+
+  private measurePhase(now: number): { phase: Measurement["phase"]; t: number } | null {
+    const m = this.measurement;
+    if (!m) return null;
+    const collapse = m.reduced ? 0 : COLLAPSE_MS;
+    const spread = m.reduced ? 0 : SPREAD_MS;
+    const elapsed = now - m.started;
+    if (elapsed < collapse) return { phase: "collapse", t: elapsed / collapse };
+    if (elapsed < collapse + HOLD_MS) return { phase: "hold", t: (elapsed - collapse) / HOLD_MS };
+    if (elapsed < collapse + HOLD_MS + spread) return { phase: "spread", t: (elapsed - collapse - HOLD_MS) / spread };
+    return null;
   }
 
   resetView(): void {
@@ -238,7 +334,7 @@ export class Viewer {
     if (this.scene?.reducedMotion) {
       c.reset();
     } else {
-      this.cameraTween = { from: [c.yaw, c.pitch, c.panX, c.panY, c.zoom], started: performance.now() };
+      this.cameraTween = { from: [c.yaw, c.pitch, c.panX, c.panY, c.zoom], started: performance.now(), ms: 650, ease: easeInOut };
     }
     this.velocity = { yaw: 0, pitch: 0 };
     this.requestFrame();
@@ -259,6 +355,7 @@ export class Viewer {
   /** Nudge the camera from the keyboard. */
   nudge(yaw: number, pitch: number, zoomSteps = 0, panX = 0, panY = 0): void {
     this.cameraTween = null;
+    this.lastInput = performance.now();
     this.camera.orbitBy(yaw, pitch);
     if (zoomSteps) this.camera.zoomBy(zoomSteps);
     if (panX || panY) this.camera.panBy(panX, panY);
@@ -295,6 +392,7 @@ export class Viewer {
       histogram: new Float64Array(HISTOGRAM_BINS),
       histogramMax,
       done: false,
+      sample: null,
     };
     this.incoming = cloud;
     this.sampling = { key, filled: 0, total: scene.points, milliseconds: null, workers: this.pool.size };
@@ -317,6 +415,7 @@ export class Viewer {
     if (this.disposed || cloud !== this.incoming) return;
     this.renderer.upload(cloud.buffer, result.offset, result.points);
     if (result.offset === 0) {
+      cloud.sample = result.points.slice(0, Math.min(result.count, MEASURE_SAMPLE) * 5);
       cloud.reference = result.reference;
       cloud.scale = result.scale;
       cloud.peakPerPoint = result.peakPerPoint ?? 1;
@@ -326,7 +425,10 @@ export class Viewer {
     for (let i = 0; i < cloud.histogram.length; i++) cloud.histogram[i] += result.histogram[i];
     if (this.sampling) this.sampling = { ...this.sampling, filled };
     // The very first cloud fills in as it arrives; later ones wait and then morph.
-    if (!this.current) this.current = cloud;
+    if (!this.current) {
+      this.current = cloud;
+      this.startIntro();
+    }
     this.emitStatus(result.offset === 0);
     this.requestFrame();
   }
@@ -357,6 +459,22 @@ export class Viewer {
     this.requestFrame();
   }
 
+  private startIntro(): void {
+    if (!this.introPending) return;
+    this.introPending = false;
+    const now = performance.now();
+    this.lastInput = now;
+    if (this.scene?.reducedMotion) return;
+    // Fly in from far away and a little to the side, ending at the start view.
+    this.cameraTween = {
+      from: [START_YAW - 1.1, START_PITCH + 0.32, 0, 0, START_ZOOM * 0.28],
+      started: now,
+      ms: INTRO_CAMERA_MS,
+      ease: easeOutCubic,
+    };
+    this.intro = { started: now };
+  }
+
   private resize(): void {
     const rect = this.canvas.getBoundingClientRect();
     this.cssWidth = Math.max(1, rect.width);
@@ -382,6 +500,8 @@ export class Viewer {
     if (!scene) return false;
     const evolving = scene.playing && this.current !== null && this.current.gap > 0;
     const coasting = Math.abs(this.velocity.yaw) + Math.abs(this.velocity.pitch) > 1e-4;
+    const now = performance.now();
+    const revealing = this.reveal !== null && now - this.reveal.started < this.reveal.ms;
     return (
       (scene.autoRotate && !this.dragging) ||
       evolving ||
@@ -389,7 +509,10 @@ export class Viewer {
       this.transition !== null ||
       this.cameraTween !== null ||
       this.emission !== null ||
-      performance.now() < this.layoutUntil
+      this.intro !== null ||
+      this.measurement !== null ||
+      revealing ||
+      now < this.layoutUntil
     );
   }
 
@@ -424,8 +547,8 @@ export class Viewer {
   private advance(scene: Scene, now: number, dt: number): void {
     const camera = this.camera;
     if (this.cameraTween) {
-      const t = Math.min((now - this.cameraTween.started) / 650, 1);
-      const e = easeInOut(t);
+      const t = Math.min((now - this.cameraTween.started) / this.cameraTween.ms, 1);
+      const e = this.cameraTween.ease(t);
       const [yaw, pitch, panX, panY, zoom] = this.cameraTween.from;
       // Return the long way round is never wanted: unwind yaw to the nearest turn first.
       const target = START_YAW + 2 * Math.PI * Math.round((yaw - START_YAW) / (2 * Math.PI));
@@ -439,7 +562,9 @@ export class Viewer {
         camera.reset();
       }
     } else if (!this.dragging) {
-      if (scene.autoRotate) camera.yaw += AUTO_ROTATE_SPEED * dt;
+      if (scene.autoRotate && !this.measurement) {
+        camera.yaw += IDLE_ROTATE_SPEED * smoothstep((now - this.lastInput - IDLE_AFTER_MS) / IDLE_RAMP_MS) * dt;
+      }
       // Flick inertia: velocity decays with a 0.3 s time constant.
       camera.yaw += this.velocity.yaw * dt;
       camera.orbitBy(0, (this.velocity.pitch * dt) / 0.008);
@@ -462,6 +587,14 @@ export class Viewer {
       }
     }
 
+    if (this.intro && this.intro.started !== null && now - this.intro.started >= Math.max(INTRO_CONDENSE_MS, INTRO_CAMERA_MS)) {
+      this.intro = null;
+    }
+    if (this.measurement && !this.measurePhase(now)) {
+      this.measurement = null;
+      this.emitStatus(true);
+    }
+
     if (this.transition) {
       const length = this.transition.kind === "morph" ? MORPH_MS : FADE_MS;
       if (now - this.transition.started >= length) {
@@ -480,7 +613,7 @@ export class Viewer {
     const proposal = mixed ? 2 : 1;
     // Same exposure rule as the desktop renderer: a scene unit spans (height / 2) * f / d
     // pixels and a sprite pointScale / d, so depth cancels.
-    const focal = 1 / Math.tan(FIELD_OF_VIEW / 2);
+    const focal = focalLength(this.cssWidth, this.cssHeight);
     const spriteArea = (pointScale / ((this.cssHeight / 2) * focal)) ** 2 * SPRITE_COVERAGE;
     const peak = cloud.peakPerPoint * Math.max(visibleCount / proposal, 1);
     return {
@@ -488,22 +621,24 @@ export class Viewer {
       sampled: [sampled[0], sampled[1]],
       reference: cloud.reference,
       phase: this.phase,
-      gain: Math.min(1, PEAK_EXPOSURE / (peak * spriteArea)),
+      // A few story-mode points may be brighter than one in a full cloud.
+      gain: Math.min(this.reveal ? 2.5 : 1, PEAK_EXPOSURE / (peak * spriteArea)),
     };
   }
 
   private draw(scene: Scene, now: number): void {
     const current = this.current!;
     const camera = this.camera;
-    const pointScale = pointScaleFor(current.capacity);
-    const draws = [];
-    const lookCurrent = this.look(current, current.filled, pointScale);
+    const shown = Math.min(current.filled, Math.floor(this.shownCount(now)));
+    const pointScale = this.reveal ? Math.min(REVEAL_MAX_SPRITE, pointScaleFor(Math.max(shown, 1))) : pointScaleFor(current.capacity);
+    const draws: CloudDraw[] = [];
+    const lookCurrent = this.look(current, shown, pointScale);
     if (this.transition && this.previous) {
       const previous = this.previous;
       const lookPrevious = this.look(previous, previous.filled, pointScale);
       if (this.transition.kind === "morph") {
         const t = easeOutExpo(Math.min((now - this.transition.started) / MORPH_MS, 1));
-        draws.push({ buffer: current.buffer, count: current.filled, look: lookCurrent, previous: { buffer: previous.buffer, look: lookPrevious }, morph: t });
+        draws.push({ buffer: current.buffer, count: shown, look: lookCurrent, previous: { buffer: previous.buffer, look: lookPrevious }, morph: t });
       } else {
         const t = Math.min((now - this.transition.started) / FADE_MS, 1);
         const previousScale = pointScaleFor(previous.capacity);
@@ -515,10 +650,33 @@ export class Viewer {
           morph: 1,
           pointScale: previousScale * this.dpr,
         });
-        draws.push({ buffer: current.buffer, count: current.filled, look: { ...lookCurrent, gain: lookCurrent.gain * t }, morph: 1 });
+        draws.push({ buffer: current.buffer, count: shown, look: { ...lookCurrent, gain: lookCurrent.gain * t }, morph: 1 });
       }
     } else {
-      draws.push({ buffer: current.buffer, count: current.filled, look: lookCurrent, morph: 1 });
+      draws.push({ buffer: current.buffer, count: shown, look: lookCurrent, morph: 1 });
+    }
+    if (this.intro) {
+      if (this.intro.started === null) this.intro.started = now;
+      const scatter = 1 - easeOutCubic((now - this.intro.started) / INTRO_CONDENSE_MS);
+      for (const d of draws) d.scatter = scatter;
+    }
+    const measured = this.measurePhase(now);
+    if (measured && this.measurement) {
+      const at = this.measurement.at;
+      const pull = measured.phase === "collapse" ? measured.t * measured.t : measured.phase === "hold" ? 1 : 1 - easeOutExpo(measured.t);
+      if (measured.phase === "hold") draws.length = 0;
+      else for (const d of draws) d.collapse = { to: at, amount: pull };
+      // The flash: a big bright spot that shrinks to a steady marker.
+      const flash = measured.phase === "hold" ? Math.exp(-measured.t * 9) : measured.phase === "collapse" ? measured.t ** 4 : 0;
+      const fade = measured.phase === "spread" ? 1 - measured.t : 1;
+      const size = (10 + 70 * flash) * this.dpr;
+      draws.push({
+        buffer: current.buffer,
+        count: 1,
+        look: lookCurrent,
+        morph: 1,
+        markers: { positions: [at], color: [(2 + 30 * flash) * fade, (2.2 + 30 * flash) * fade, (2.6 + 30 * flash) * fade], size },
+      });
     }
 
     const rotation = camera.rotationMatrix();
@@ -626,7 +784,7 @@ export class Viewer {
     const times = this.frameTimes;
     const fps = times.length > 10 ? ((times.length - 1) * 1000) / (times[times.length - 1] - times[0]) : null;
     const cloud = this.current;
-    const focal = 1 / Math.tan(FIELD_OF_VIEW / 2);
+    const focal = focalLength(this.cssWidth, this.cssHeight);
     const pixelsPerUnit = ((this.cssHeight / 2) * focal) / this.camera.distance;
     // Only the cloud of the current scene, so Fig. 2 never pairs old bars with a new curve.
     const wanted = this.scene ? sceneKey(this.scene) : null;
@@ -645,7 +803,24 @@ export class Viewer {
       rotation: this.camera.rotationMatrix(),
       weight: this.weight,
       emitting: this.emission !== null,
+      measurement: this.measurementStatus(now),
     });
+  }
+
+  private measurementStatus(now: number): Measurement | null {
+    const m = this.measurement;
+    const phase = this.measurePhase(now);
+    if (!m || !phase) return null;
+    const clip = multiplyPoint(
+      multiply(OrbitCamera.projectionMatrix(this.cssWidth, this.cssHeight), multiply(this.camera.viewMatrix(), this.camera.modelMatrix())),
+      m.at,
+    );
+    return {
+      x: ((clip[0] / clip[3] + 1) / 2) * this.cssWidth,
+      y: ((1 - clip[1] / clip[3]) / 2) * this.cssHeight,
+      rA0: m.rA0,
+      phase: phase.phase,
+    };
   }
 
   private attachInput(): () => void {
@@ -662,6 +837,7 @@ export class Viewer {
 
     const down = (event: PointerEvent) => {
       canvas.setPointerCapture(event.pointerId);
+      this.lastInput = performance.now();
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       this.cameraTween = null;
       this.velocity = { yaw: 0, pitch: 0 };
@@ -700,6 +876,7 @@ export class Viewer {
         this.camera.panBy(point.x - previous.x, point.y - previous.y);
       }
       lastMove = now;
+      this.lastInput = now;
       this.requestFrame();
     };
 
@@ -725,6 +902,7 @@ export class Viewer {
       event.preventDefault();
       const pixels = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 400 : event.deltaY;
       this.cameraTween = null;
+      this.lastInput = performance.now();
       this.camera.zoomBy(-pixels / 120);
       this.requestFrame();
     };
@@ -760,5 +938,11 @@ function multiply(a: Float32Array, b: Float32Array): Float32Array {
       out[col * 4 + row] = sum;
     }
   }
+  return out;
+}
+
+function multiplyPoint(m: Float32Array, p: [number, number, number]): [number, number, number, number] {
+  const out: [number, number, number, number] = [0, 0, 0, 0];
+  for (let row = 0; row < 4; row++) out[row] = m[row] * p[0] + m[4 + row] * p[1] + m[8 + row] * p[2] + m[12 + row];
   return out;
 }
