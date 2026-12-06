@@ -140,25 +140,14 @@ export function realSphericalHarmonic(l: number, m: number, cosTheta: number, ph
   return m === 0 ? value : Math.SQRT2 * value * azimuthalFactor(m, phi);
 }
 
-/**
- * psi(x, y, z) for one state with the constant factors folded in, for the sampler's inner
- * loop. Same arithmetic as radialWavefunction * realSphericalHarmonic.
- */
-export function makeWavefunction(n: number, l: number, m: number, z = 1): (x: number, y: number, zc: number) => number {
-  const rNorm = radialNorm(n, l, z);
-  const absM = Math.abs(m);
-  const yNorm = harmonicNorm(l, absM) * (m === 0 ? 1 : Math.SQRT2);
-  const k = n - l - 1;
-  const alpha = 2 * l + 1;
-  const rhoPerR = (2 * z) / n;
-  return (x, y, zc) => {
-    const r = Math.sqrt(x * x + y * y + zc * zc);
-    const rho = rhoPerR * r;
-    const radial = rNorm * Math.exp(-rho / 2) * rho ** l * associatedLaguerre(k, alpha, rho);
-    const cosTheta = zc / Math.max(r, 1e-12);
-    let angular = yNorm * associatedLegendre(l, absM, cosTheta);
-    if (m !== 0) angular *= azimuthalFactor(m, Math.atan2(y, x));
-    return radial * angular;
+/** Constant factors of psi for one state, for the sampler's inner loop. */
+export function wavefunctionFactors(n: number, l: number, m: number, z = 1) {
+  return {
+    radialNorm: radialNorm(n, l, z),
+    angularNorm: harmonicNorm(l, Math.abs(m)) * (m === 0 ? 1 : Math.SQRT2),
+    rhoPerR: (2 * z) / n,
+    k: n - l - 1,
+    alpha: 2 * l + 1,
   };
 }
 
