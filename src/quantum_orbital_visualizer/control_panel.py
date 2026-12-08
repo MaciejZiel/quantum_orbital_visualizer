@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import random
 
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -18,7 +18,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .orbital_parameters import OrbitalParameters, PRESET_STATES
+from .camera import START_ZOOM
+from .orbital_parameters import PRESET_STATES, OrbitalParameters
+from .orbital_sampler import NEGATIVE_COLORS, POSITIVE_COLORS, mean_radius, orbital_label
+
+# Resampling 200k points takes 0.1-0.2 s, so wait for the slider to pause first.
+PARTICLE_DEBOUNCE_MS = 200
 
 
 class OrbitalControlPanel(QWidget):
@@ -30,54 +35,55 @@ class OrbitalControlPanel(QWidget):
         self.setMinimumWidth(320)
         self.setMaximumWidth(360)
 
+        self._emit_timer = QTimer(self)
+        self._emit_timer.setSingleShot(True)
+        self._emit_timer.timeout.connect(self._emit_parameters_changed)
+
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 20, 20, 20)
-        root.setSpacing(16)
+        root.setContentsMargins(20, 18, 20, 18)
+        root.setSpacing(8)
 
-        title = QLabel("Orbital Controls")
+        title = QLabel("Hydrogen orbitals")
         title.setObjectName("panelTitle")
+        self.state_summary = QLabel()
+        self.state_summary.setObjectName("stateSummary")
 
-        subtitle = QLabel(
-            "Adjust the quantum state, motion, and cloud styling without leaving the main view."
-        )
-        subtitle.setWordWrap(True)
-        subtitle.setObjectName("panelSubtitle")
+        self.legend = QLabel(_legend_html())
+        self.legend.setObjectName("legend")
+        self.legend.setWordWrap(True)
 
         root.addWidget(title)
-        root.addWidget(subtitle)
+        root.addWidget(self.state_summary)
+        root.addWidget(self.legend)
         root.addWidget(self._build_quantum_group())
         root.addWidget(self._build_motion_group())
         root.addWidget(self._build_appearance_group())
         root.addStretch(1)
-        root.addWidget(self._build_footer())
+        self.renderer_label = QLabel()
+        self.renderer_label.setObjectName("rendererLabel")
+        root.addWidget(self.renderer_label)
 
-        self._sync_quantum_bounds(self.n_spin.value())
+        self._set_state(3, 2, 1)
         self._connect_parameter_controls()
         self.randomize_button.clicked.connect(self._randomize_seed)
 
     def _build_quantum_group(self) -> QGroupBox:
-        group = QGroupBox("Quantum State")
+        group = QGroupBox("Quantum state")
         layout = QFormLayout(group)
-        layout.setSpacing(12)
+        layout.setSpacing(6)
 
         self.preset_combo = QComboBox()
-        self.preset_combo.addItems(PRESET_STATES)
-        self.preset_combo.setCurrentText("Hydrogen 3d")
+        self.preset_combo.setPlaceholderText("Custom")
+        for state in PRESET_STATES:
+            self.preset_combo.addItem(orbital_label(*state))
 
         self.n_spin = QSpinBox()
         self.n_spin.setRange(1, 7)
-        self.n_spin.setValue(3)
-        self.n_spin.valueChanged.connect(self._sync_quantum_bounds)
-
         self.l_spin = QSpinBox()
-        self.l_spin.setRange(0, 2)
-        self.l_spin.setValue(2)
-        self.l_spin.valueChanged.connect(self._sync_m_bounds)
-
         self.m_spin = QSpinBox()
-        self.m_spin.setRange(-2, 2)
-        self.m_spin.setValue(1)
-
+        self.z_spin = QSpinBox()
+        self.z_spin.setRange(1, 10)
+        self.z_spin.setToolTip("Nuclear charge. Z > 1 is a one-electron ion such as He⁺ (Z = 2).")
         self.seed_spin = QSpinBox()
         self.seed_spin.setRange(0, 999_999)
         self.seed_spin.setValue(7)
@@ -86,23 +92,29 @@ class OrbitalControlPanel(QWidget):
         layout.addRow("n", self.n_spin)
         layout.addRow("l", self.l_spin)
         layout.addRow("m", self.m_spin)
-        layout.addRow("Seed", self.seed_spin)
+        layout.addRow("Z", self.z_spin)
+
+        seed_row = QWidget()
+        seed_layout = QHBoxLayout(seed_row)
+        seed_layout.setContentsMargins(0, 0, 0, 0)
+        seed_layout.setSpacing(8)
+        self.randomize_button = QPushButton("New seed")
+        self.randomize_button.setToolTip("Draw a different random sample of the same state.")
+        seed_layout.addWidget(self.seed_spin, 1)
+        seed_layout.addWidget(self.randomize_button)
+        layout.addRow("Seed", seed_row)
         return group
 
     def _build_motion_group(self) -> QGroupBox:
-        group = QGroupBox("Motion")
+        group = QGroupBox("View")
         layout = QVBoxLayout(group)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
 
-        self.auto_rotate_checkbox = QCheckBox("Auto rotate")
+        self.auto_rotate_checkbox = QCheckBox("Auto-rotate")
         self.auto_rotate_checkbox.setChecked(True)
         layout.addWidget(self.auto_rotate_checkbox)
 
-        (
-            rotation_row,
-            self.rotation_slider,
-            self.rotation_value,
-        ) = self._build_slider(
+        rotation_row, self.rotation_slider, self.rotation_value = self._build_slider(
             "Rotation speed", 0, 100, 34, "0.34x"
         )
         self.rotation_slider.valueChanged.connect(
@@ -111,38 +123,29 @@ class OrbitalControlPanel(QWidget):
         layout.addWidget(rotation_row)
 
         zoom_row, self.zoom_slider, self.zoom_value = self._build_slider(
-            "Zoom", 20, 200, 145, "1.45x"
+            "Zoom", 20, 200, round(START_ZOOM * 100), f"{START_ZOOM:.2f}x"
         )
         self.zoom_slider.valueChanged.connect(
             lambda value: self.zoom_value.setText(f"{value / 100:.2f}x")
         )
         layout.addWidget(zoom_row)
-
+        self.reset_button = QPushButton("Reset view")
+        layout.addWidget(self.reset_button)
         return group
 
     def _build_appearance_group(self) -> QGroupBox:
         group = QGroupBox("Appearance")
         layout = QVBoxLayout(group)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
 
-        (
-            particle_row,
-            self.particle_slider,
-            self.particle_value,
-        ) = self._build_slider(
-            "Particle count", 10, 200, 120, "120k"
+        particle_row, self.particle_slider, self.particle_value = self._build_slider(
+            "Points", 10, 200, 120, "120k"
         )
         self.particle_slider.valueChanged.connect(
             lambda value: self.particle_value.setText(f"{value}k")
         )
-
-        glow_row, self.glow_slider, self.glow_value = self._build_slider(
-            "Glow", 0, 100, 72, "72%"
-        )
-        self.glow_slider.valueChanged.connect(
-            lambda value: self.glow_value.setText(f"{value}%")
-        )
-
+        glow_row, self.glow_slider, self.glow_value = self._build_slider("Glow", 0, 100, 72, "72%")
+        self.glow_slider.valueChanged.connect(lambda value: self.glow_value.setText(f"{value}%"))
         contrast_row, self.contrast_slider, self.contrast_value = self._build_slider(
             "Contrast", 0, 100, 58, "58%"
         )
@@ -155,40 +158,21 @@ class OrbitalControlPanel(QWidget):
         layout.addWidget(contrast_row)
         return group
 
-    def _build_footer(self) -> QWidget:
-        footer = QFrame()
-        layout = QHBoxLayout(footer)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(12)
-
-        self.randomize_button = QPushButton("Randomize Seed")
-        self.reset_button = QPushButton("Reset View")
-
-        layout.addWidget(self.randomize_button)
-        layout.addWidget(self.reset_button)
-        return footer
-
     def _build_slider(
-        self,
-        label: str,
-        minimum: int,
-        maximum: int,
-        value: int,
-        value_text: str,
+        self, label: str, minimum: int, maximum: int, value: int, value_text: str
     ) -> tuple[QFrame, QSlider, QLabel]:
         container = QFrame()
         container.setObjectName("sliderRow")
         layout = QHBoxLayout(container)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(12)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
 
         title = QLabel(label)
         title.setObjectName("sliderLabel")
-
         slider = QSlider(Qt.Orientation.Horizontal)
         slider.setRange(minimum, maximum)
         slider.setValue(value)
-
+        slider.setAccessibleName(label)
         value_label = QLabel(value_text)
         value_label.setObjectName("sliderValue")
         value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -200,10 +184,10 @@ class OrbitalControlPanel(QWidget):
 
     def current_parameters(self) -> OrbitalParameters:
         return OrbitalParameters(
-            preset=self.preset_combo.currentText(),
             n=self.n_spin.value(),
             l=self.l_spin.value(),
             m=self.m_spin.value(),
+            z=self.z_spin.value(),
             seed=self.seed_spin.value(),
             particle_count=self.particle_slider.value() * 1_000,
             glow=self.glow_slider.value() / 100.0,
@@ -211,33 +195,61 @@ class OrbitalControlPanel(QWidget):
         )
 
     def _connect_parameter_controls(self) -> None:
-        self.preset_combo.currentTextChanged.connect(self._apply_preset)
+        self.preset_combo.currentIndexChanged.connect(self._apply_preset_index)
+        self.n_spin.valueChanged.connect(self._on_state_edited)
+        self.l_spin.valueChanged.connect(self._on_state_edited)
+        self.m_spin.valueChanged.connect(self._on_state_edited)
+        self.z_spin.valueChanged.connect(self._on_state_edited)
+        for widget in (self.seed_spin, self.glow_slider, self.contrast_slider):
+            widget.valueChanged.connect(self._schedule_emit)
+        self.particle_slider.valueChanged.connect(
+            lambda _value: self._schedule_emit(PARTICLE_DEBOUNCE_MS)
+        )
 
-        parameter_widgets = [
-            self.n_spin,
-            self.l_spin,
-            self.m_spin,
-            self.seed_spin,
-            self.particle_slider,
-            self.glow_slider,
-            self.contrast_slider,
-        ]
-        for widget in parameter_widgets:
-            widget.valueChanged.connect(self._emit_parameters_changed)
+    def _apply_preset_index(self, index: int) -> None:
+        if index < 0:
+            return
+        n, l, m = PRESET_STATES[index]
+        if (n, l, m) != self._spin_state():
+            self._set_state(n, l, m)
+            self._schedule_emit()
 
-    def _apply_preset(self, preset_name: str) -> None:
-        n, l, m = PRESET_STATES[preset_name]
+    def _on_state_edited(self) -> None:
+        # Keep l and m inside their allowed ranges, then report one consistent state.
+        self._set_state(self.n_spin.value(), self.l_spin.value(), self.m_spin.value())
+        self._schedule_emit()
+
+    def _set_state(self, n: int, l: int, m: int) -> None:
         blockers = [
-            QSignalBlocker(self.n_spin),
-            QSignalBlocker(self.l_spin),
-            QSignalBlocker(self.m_spin),
+            QSignalBlocker(widget)
+            for widget in (self.n_spin, self.l_spin, self.m_spin, self.preset_combo)
         ]
         self.n_spin.setValue(n)
-        self.l_spin.setValue(l)
-        self.m_spin.setValue(m)
+        self.l_spin.setRange(0, n - 1)
+        self.l_spin.setValue(min(l, n - 1))
+        l = self.l_spin.value()
+        self.m_spin.setRange(-l, l)
+        self.m_spin.setValue(max(-l, min(m, l)))
+        state = self._spin_state()
+        self.preset_combo.setCurrentIndex(
+            PRESET_STATES.index(state) if state in PRESET_STATES else -1
+        )
         del blockers
-        self._sync_quantum_bounds(self.n_spin.value())
-        self._emit_parameters_changed()
+        self._update_summary()
+
+    def _spin_state(self) -> tuple[int, int, int]:
+        return self.n_spin.value(), self.l_spin.value(), self.m_spin.value()
+
+    def _update_summary(self) -> None:
+        n, l, m = self._spin_state()
+        z = self.z_spin.value()
+        text = f"{orbital_label(n, l, m)}, ⟨r⟩ = {mean_radius(n, l, z):g} a₀"
+        if z > 1:
+            text += f" (Z = {z})"
+        self.state_summary.setText(text)
+
+    def _schedule_emit(self, delay_ms: int = 0) -> None:
+        self._emit_timer.start(delay_ms)
 
     def _emit_parameters_changed(self) -> None:
         self.parameters_changed.emit(self.current_parameters())
@@ -245,15 +257,17 @@ class OrbitalControlPanel(QWidget):
     def _randomize_seed(self) -> None:
         self.seed_spin.setValue(random.randint(0, 999_999))
 
-    def _sync_quantum_bounds(self, n: int) -> None:
-        self.l_spin.setMaximum(max(0, n - 1))
-        if self.l_spin.value() > self.l_spin.maximum():
-            self.l_spin.setValue(self.l_spin.maximum())
-        self._sync_m_bounds(self.l_spin.value())
 
-    def _sync_m_bounds(self, l: int) -> None:
-        self.m_spin.setRange(-l, l)
-        if self.m_spin.value() < -l:
-            self.m_spin.setValue(-l)
-        if self.m_spin.value() > l:
-            self.m_spin.setValue(l)
+def _hex(rgb) -> str:
+    return "#" + "".join(f"{round(channel * 255):02x}" for channel in rgb)
+
+
+def _legend_html() -> str:
+    def swatch(rgb) -> str:
+        return f'<span style="color:{_hex(rgb)}">&#9679;</span>'
+
+    return (
+        f"{swatch(POSITIVE_COLORS[1])} ψ &gt; 0&nbsp;&nbsp; {swatch(NEGATIVE_COLORS[1])} ψ &lt; 0"
+        "&nbsp;&nbsp; brightness |ψ|²<br>"
+        "Drawn size grows with the cube root of the real size."
+    )

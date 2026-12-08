@@ -1,2 +1,1 @@
 """Quantum orbital visualizer package."""
-
