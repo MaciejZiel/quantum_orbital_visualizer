@@ -1,5 +1,6 @@
 # Quantum Orbital Visualizer
 
+[![CI](https://github.com/MaciejZiel/quantum_orbital_visualizer/actions/workflows/ci.yml/badge.svg)](https://github.com/MaciejZiel/quantum_orbital_visualizer/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/MaciejZiel/quantum_orbital_visualizer)](LICENSE)
 
 Hydrogen orbitals drawn as clouds of points. Each point is a position drawn at random from
@@ -11,7 +12,7 @@ version in [`web/`](web) uses the same physics and adds what the desktop app can
 a short guided tour, superpositions of two states that evolve in time, the photon they
 emit, and a button that measures where the electron is.
 
-**Open it: [maciejziel.github.io/quantum_orbital_visualizer](https://maciejziel.github.io/quantum_orbital_visualizer/)**
+**Open it: [quantum.maciejzielinski.dev](https://quantum.maciejzielinski.dev/)**
 
 ![The page loads, the cloud condenses out of dust, and the Explore tour starts: a dozen single positions of a 2p electron, then two million of them, then a 3d orbital, then 3d + 2p decaying with the 656 nm Balmer α line lit](docs/web.gif)
 
@@ -58,7 +59,7 @@ Three small figures follow the cloud: the radial probability r²R² (with the sa
 as bars), the angular part |Y<sub>lm</sub>| as a surface that turns with the camera, and a
 slice through the nucleus that shows where ψ = 0. The whole view is in the URL, so a link
 opens the same state, for example
-[`#p=2,1,1+4,2,1`](https://maciejziel.github.io/quantum_orbital_visualizer/#p=2,1,1+4,2,1)
+[`#p=2,1,1+4,2,1`](https://quantum.maciejzielinski.dev/#p=2,1,1+4,2,1)
 for Hβ.
 
 Drag to turn the cloud, right-drag or Shift-drag to pan, scroll or pinch to zoom,
@@ -139,8 +140,7 @@ npm run dev         # http://localhost:5173
 npm run build       # static site in web/dist
 ```
 
-`.github/workflows/pages.yml` builds `web/` and publishes it to GitHub Pages, with the
-repository name as the base path.
+CI (`.github/workflows/ci.yml`) runs the tests and the build on every push and pull request.
 
 Not tested automatically: the WebGL drawing and the UI. I checked them by hand and with
 headless Chromium screenshots at 1440 and 390 px wide. I have run the page in Chromium on
@@ -213,8 +213,9 @@ uv run pytest
 uv run ruff check . && uv run ruff format --check .
 ```
 
-The widget tests run with `QT_QPA_PLATFORM=offscreen`. The OpenGL drawing itself is not
-tested automatically; I checked it by hand on a HiDPI Wayland session (screenshots above).
+The widget tests run with `QT_QPA_PLATFORM=offscreen`; CI runs them on Python 3.12 and
+3.13. The OpenGL drawing itself is not tested automatically; I checked it by hand on a HiDPI
+Wayland session (screenshots above).
 
 ### Running it
 

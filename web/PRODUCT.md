@@ -16,7 +16,7 @@ developer under a delegated brief; reasons are in the README.
 
 ## Users
 
-- Recruiters and engineers who open the GitHub Pages link from the repository, usually on a
+- Recruiters and engineers who open the live link from the repository, usually on a
   laptop, sometimes on a phone. They decide in about a minute whether the author can build
   and explain something real. *(inferred from the brief: "this repo is for recruiters")*
 - Students and curious readers who want to see what an orbital looks like and why the
