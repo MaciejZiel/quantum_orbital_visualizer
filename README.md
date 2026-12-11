@@ -1,5 +1,7 @@
 # Quantum Orbital Visualizer
 
+[![License](https://img.shields.io/github/license/MaciejZiel/quantum_orbital_visualizer)](LICENSE)
+
 Hydrogen orbitals drawn as clouds of points. Each point is a position drawn at random from
 |ψ|², so dense regions are where the electron is likely to be and the dark gaps are the
 nodes. Orange means ψ > 0 and blue means ψ < 0.
