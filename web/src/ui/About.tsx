@@ -62,6 +62,9 @@ export function About({ workers }: { workers: number }) {
         Source and the original desktop app (Python, PySide6, ModernGL):{" "}
         <a href="https://github.com/MaciejZiel/quantum_orbital_visualizer">github.com/MaciejZiel/quantum_orbital_visualizer</a>
       </p>
+      <p className="about-links">
+        Made by <a href="https://maciejzielinski.dev/">Maciej Zieliński</a>.
+      </p>
     </div>
   );
 }
